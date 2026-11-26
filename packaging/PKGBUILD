@@ -4,6 +4,10 @@
 # the sibling path dependencies checked out next to the repository, as
 # .github/workflows/package.yml does: ../crownos-config, ../crownos-ipc and
 # ../crownos-protocols (plus whatever those path-depend on).
+#
+# The package enables no unit. The CrownOS installer runs
+# `systemctl --global enable crown-contextd.service` when the user picks the
+# Advanced AI level, which also enables crown-context-inferd.socket (Also=).
 
 pkgname=crownos-visual-context-engine
 pkgver=0.1.0
@@ -12,7 +16,7 @@ pkgdesc="The CrownOS visual context engine: crown-contextd, the crown-context CL
 arch=(x86_64)
 url="https://github.com/Crown-OS/crownos-visual-context-engine"
 license=('MIT OR Apache-2.0')
-depends=(glibc gcc-libs openssl systemd vulkan-icd-loader at-spi2-core)
+depends=(glibc gcc-libs openssl brotli zlib zstd systemd vulkan-icd-loader at-spi2-core)
 makedepends=(cargo clang cmake vulkan-headers shaderc spirv-headers)
 optdepends=('onnxruntime-cpu: OCR and text embeddings on the CPU (ONNX Runtime 1.18 or newer)'
             'onnxruntime-cuda: OCR and text embeddings on NVIDIA GPUs (ONNX Runtime 1.18 or newer)')
@@ -38,13 +42,9 @@ package() {
   install -Dm755 "$srcdir"/target/release/{crown-contextd,crown-context} -t "$pkgdir/usr/bin"
   # The socket unit stays out until crown-contextd accepts a listener from LISTEN_FDS.
   install -Dm644 packaging/systemd/crown-contextd.service -t "$pkgdir/usr/lib/systemd/user"
-  install -d "$pkgdir/usr/lib/systemd/user/default.target.wants"
-  ln -s ../crown-contextd.service "$pkgdir/usr/lib/systemd/user/default.target.wants/crown-contextd.service"
 
   install -Dm755 "$srcdir"/target/release/crown-context-inferd -t "$pkgdir/usr/bin"
   install -Dm644 packaging/systemd/crown-context-inferd.{service,socket} -t "$pkgdir/usr/lib/systemd/user"
-  install -d "$pkgdir/usr/lib/systemd/user/sockets.target.wants"
-  ln -s ../crown-context-inferd.socket "$pkgdir/usr/lib/systemd/user/sockets.target.wants/crown-context-inferd.socket"
   install -Dm644 models/registry.ron "$pkgdir/usr/share/crownos/context/registry.ron"
   install -d "$pkgdir/usr/share/crownos/context/models"
   # libllama, libggml and the ggml device modules, where the inferd rpath points.

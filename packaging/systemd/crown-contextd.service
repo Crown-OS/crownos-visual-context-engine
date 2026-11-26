@@ -42,4 +42,5 @@ MemorySwapMax=0
 MemoryZSwapMax=0
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
+Also=crown-context-inferd.socket
