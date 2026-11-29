@@ -12,6 +12,7 @@ mod logging;
 mod pipeline;
 #[cfg(test)]
 mod pipeline_privacy_tests;
+mod retention;
 mod shared;
 mod sleep_guard;
 mod structured_text;
@@ -66,6 +67,7 @@ async fn main() -> Result<()> {
     let mut section: VisualContext = crownos_config::load(VisualContext::SECTION);
     if cli.replay.is_some() {
         section.enabled = true;
+        section.retention_days = 0;
     }
     let link = if cli.replay.is_some() {
         CompositorLink::with_engine_scope()

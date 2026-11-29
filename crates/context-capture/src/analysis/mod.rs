@@ -55,7 +55,8 @@ pub struct CaptureOutcome {
     pub damage_permille: u16,
     pub text: Option<StructuredLines>,
     pub description: Option<ScreenSummary>,
-    /// A secret was seen. The text is gone and the window must be flagged sensitive.
+    /// A secret was seen. Only the names of the assignments in the text stay, and the window
+    /// must be flagged sensitive.
     pub secret_found: bool,
     /// The window showed a password field: the frame was dropped unread, and nothing of this
     /// capture is reported. The collector that saw the field flagged the window.
@@ -258,7 +259,7 @@ impl FrameAnalyzer {
         };
         if contains_secret(&outcome) {
             self.line_caches.forget_window(window);
-            outcome.text = None;
+            outcome.text = outcome.text.as_ref().and_then(keep_secret_names);
             outcome.description = None;
             outcome.secret_found = true;
         }
@@ -306,7 +307,7 @@ impl FrameAnalyzer {
         };
         outcome.reading_missed = outcome.text.is_none() && !outcome.cancelled;
         if contains_secret(&outcome) {
-            outcome.text = None;
+            outcome.text = outcome.text.as_ref().and_then(keep_secret_names);
             outcome.secret_found = true;
         }
         outcome
@@ -359,9 +360,21 @@ fn copy_region(frame: &CapturedFrame, bounds: Rect) -> Option<RegionCopy> {
         .ok()
 }
 
-/// The secret detectors over all text of the capture at once, so a key that spans two lines is
-/// still found.
+/// What may stay of text that showed a secret: the names of its assignments, never a value.
+fn keep_secret_names(text: &StructuredLines) -> Option<StructuredLines> {
+    let lines = context_policy::secret_names(text.lines.iter().map(String::as_str));
+    (!lines.is_empty()).then_some(StructuredLines {
+        source: text.source,
+        lines,
+    })
+}
+
+/// Whether the capture shows a secret: a window of a secret file by its title, or the secret
+/// detectors over all text of the capture at once, so a key that spans two lines is still found.
 fn contains_secret(outcome: &CaptureOutcome) -> bool {
+    if context_policy::is_secret_document(&outcome.target.title) {
+        return true;
+    }
     let mut all_text = outcome.target.title.clone();
     all_text.push('\n');
     for line in outcome.text.iter().flat_map(|text| &text.lines) {

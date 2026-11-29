@@ -9,4 +9,4 @@ mod util;
 
 pub use crownos_config::schema::VisualContext;
 pub use gate::{Policy, PolicyError, Reason, Verdict};
-pub use secrets::{SecretKind, SecretMatch, find_secrets};
+pub use secrets::{SecretKind, SecretMatch, find_secrets, is_secret_document, secret_names};

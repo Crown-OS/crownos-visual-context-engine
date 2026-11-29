@@ -150,26 +150,49 @@ fn a_scrolled_line_comes_from_the_line_cache() {
 }
 
 #[test]
-fn a_secret_drops_all_text_and_empties_the_line_cache() {
+fn a_secret_keeps_only_names_and_empties_the_line_cache() {
     let models = FakeModels::reading(AWS_KEY_LINE);
     let mut analyzer = analyzer(&models);
     let cancel = AtomicBool::new(false);
 
     let outcome = analyzer.analyse(line_at(10, vec![]), plugged_in(&cancel));
     assert!(outcome.secret_found);
-    assert!(outcome.text.is_none());
+    assert_eq!(
+        outcome.text.as_ref().map(|text| text.lines.clone()),
+        Some(vec!["AWS_ACCESS_KEY_ID=<secret>".to_owned()])
+    );
     assert!(outcome.description.is_none());
     let observations = outcome.observations();
-    assert_eq!(observations.len(), 1);
-    assert!(
-        matches!(&observations[0].kind, ObservationKind::Frame(record) if record.line_count == 0)
-    );
+    assert_eq!(observations.len(), 2);
+    assert!(matches!(
+        &observations[0].kind,
+        ObservationKind::Text { lines, .. } if lines == &["AWS_ACCESS_KEY_ID=<secret>"]
+    ));
+    assert!(matches!(
+        &observations[1].kind,
+        ObservationKind::Frame(record) if record.secret_seen
+    ));
 
     analyzer.analyse(
         line_at(60, vec![Rect::new(0, 0, 200, 100)]),
         plugged_in(&cancel),
     );
     assert_eq!(models.ocr_calls(), 2);
+}
+
+#[test]
+fn a_secret_file_keeps_only_names_even_without_a_known_key() {
+    let models = FakeModels::reading("NVIDIA_NIM_API_KEY=short");
+    let mut analyzer = analyzer(&models);
+    let cancel = AtomicBool::new(false);
+    let mut frame = line_at(10, vec![]);
+    frame.target.title = ".env - app - Visual Studio Code".to_owned();
+    let outcome = analyzer.analyse(frame, plugged_in(&cancel));
+    assert!(outcome.secret_found);
+    assert_eq!(
+        outcome.text.map(|text| text.lines),
+        Some(vec!["NVIDIA_NIM_API_KEY=<secret>".to_owned()])
+    );
 }
 
 #[test]

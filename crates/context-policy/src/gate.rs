@@ -53,6 +53,7 @@ pub struct Policy {
     enabled: bool,
     excluded_apps: Vec<String>,
     private_titles: RegexSet,
+    retention_days: u32,
 }
 
 impl Policy {
@@ -75,7 +76,13 @@ impl Policy {
             enabled: section.enabled,
             excluded_apps: section.excluded_apps.clone(),
             private_titles,
+            retention_days: section.retention_days,
         })
+    }
+
+    /// How many days the engine keeps what it saw. Zero keeps it until the user forgets it.
+    pub const fn retention_days(&self) -> u32 {
+        self.retention_days
     }
 
     pub fn judge(&self, window: &WindowRecord) -> Verdict {

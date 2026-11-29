@@ -15,13 +15,14 @@ use context_core::{
     Observation, ObservationKind, SessionState, Timestamp, WindowIdent, WindowRecord,
 };
 use context_engine::{EngineEvent, SegmentEvent};
-use context_policy::{Policy, find_secrets};
+use context_policy::{Policy, find_secrets, secret_names};
 use context_protocol::{CurrentContext, SegmentView};
 use context_store::{Write, WriteHandle};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::capture;
 use crate::capture_output::CaptureOutput;
+use crate::retention::Retention;
 use crate::shared::Shared;
 use crate::text_gate::may_read_window;
 
@@ -107,6 +108,7 @@ pub(crate) fn spawn(
                     capturing,
                     scheduler: CaptureScheduler::default(),
                     capture_output: CaptureOutput::default(),
+                    retention: Retention::default(),
                 };
                 worker.run(&observations, &stop);
             }
@@ -130,6 +132,7 @@ struct Worker {
     capturing: Option<Capturing>,
     scheduler: CaptureScheduler,
     capture_output: CaptureOutput,
+    retention: Retention,
 }
 
 impl Worker {
@@ -142,6 +145,8 @@ impl Worker {
             }
             self.retry_missed_readings();
             self.capture_when_due();
+            self.retention
+                .prune_when_due(self.policy.retention_days(), &self.writes);
             self.flush_context(false);
         }
         self.flush_context(true);
@@ -149,17 +154,23 @@ impl Worker {
     }
 
     fn observe(&mut self, observation: Observation) {
-        let secret_window = window_with_secret(&observation);
+        let secret_window = window_with_secret(&observation).cloned();
         let shared = Arc::clone(&self.shared);
         let Ok(mut shared) = shared.lock() else {
             return;
         };
         shared.observations_seen += 1;
-        if let Some(window) = secret_window {
-            self.hold_secret_window(&mut shared, window);
-            shared.observations_dropped += 1;
-            return;
-        }
+        let observation = match secret_window {
+            None => observation,
+            Some(window) => {
+                self.hold_secret_window(&mut shared, &window);
+                let Some(names) = keep_secret_names(observation) else {
+                    shared.observations_dropped += 1;
+                    return;
+                };
+                names
+            }
+        };
         if shared.paused && !matches!(observation.kind, ObservationKind::Paused { .. }) {
             shared.observations_dropped += 1;
             return;
@@ -442,6 +453,33 @@ fn window_with_secret(observation: &Observation) -> Option<&WindowIdent> {
     }
 }
 
+/// What may stay of an observation that showed a secret: of text, the names of its assignments
+/// and no URL; of anything else, nothing.
+fn keep_secret_names(observation: Observation) -> Option<Observation> {
+    let Observation { t, kind } = observation;
+    let ObservationKind::Text {
+        window,
+        source,
+        lines,
+        ..
+    } = kind
+    else {
+        return None;
+    };
+    let lines = secret_names(lines.iter().map(String::as_str));
+    (!lines.is_empty()).then(|| {
+        Observation::new(
+            t,
+            ObservationKind::Text {
+                window,
+                source,
+                url: None,
+                lines,
+            },
+        )
+    })
+}
+
 /// Whether text holds a secret, in its lines or its URL. The lines are joined, so a key that
 /// spans two lines is still found.
 fn shows_secret(lines: &[String], url: Option<&str>) -> bool {
@@ -491,6 +529,17 @@ mod tests {
     }
 
     #[test]
+    fn secret_text_keeps_the_names_and_drops_values_prose_and_url() {
+        let kept = keep_secret_names(text(&[AWS_KEY, "plain notes"], Some(JWT_URL))).unwrap();
+        let ObservationKind::Text { lines, url, .. } = kept.kind else {
+            panic!("text stays text");
+        };
+        assert_eq!(lines, vec!["AWS_ACCESS_KEY_ID=<secret>".to_owned()]);
+        assert_eq!(url, None);
+        assert!(keep_secret_names(text(&["plain notes"], Some(JWT_URL))).is_none());
+    }
+
+    #[test]
     fn secrets_are_found_in_lines_and_in_the_url() {
         let lines = |lines: &[&str]| {
             lines
@@ -507,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn admitted_text_with_a_secret_is_dropped() {
+    fn admitted_text_with_a_secret_keeps_only_names() {
         let state_dir =
             std::env::temp_dir().join(format!("crown-contextd-pipeline-{}", std::process::id()));
         let writer = Writer::spawn(Store::open_dir(&state_dir).unwrap()).unwrap();
@@ -530,6 +579,7 @@ mod tests {
             capturing: None,
             scheduler: CaptureScheduler::default(),
             capture_output: CaptureOutput::default(),
+            retention: Retention::default(),
         };
         worker.observe(Observation::new(
             Timestamp::now(),
@@ -544,9 +594,9 @@ mod tests {
         worker.observe(text(&["plain notes"], None));
         assert_eq!(dropped(), 0);
         worker.observe(text(&[AWS_KEY], None));
-        assert_eq!(dropped(), 1);
+        assert_eq!(dropped(), 0, "the name of the key stays");
         worker.observe(text(&["plain notes"], Some(JWT_URL)));
-        assert_eq!(dropped(), 2);
+        assert_eq!(dropped(), 1, "no name, so nothing stays");
         drop(worker);
         drop(writer);
         let _ = std::fs::remove_dir_all(state_dir);
