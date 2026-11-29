@@ -16,7 +16,7 @@ privacy, performance, API and the phased plan. This README is the map of the cod
 | `crates/context-collect` | 1 | The compositor bridge (`crownos_context_v1`), the AT-SPI text reader, window table, app resolution |
 | `crates/context-store` | 5 | SQLCipher store: events, segments, episodes, FTS5, forget with cascade |
 | `crates/context-engine` | 4 | Heartbeat merge, segmenter, correlator, classifier, working memory |
-| `crates/context-capture` | 2 | Capture scheduling and frame processing (not started) |
+| `crates/context-capture` | 2 | Capture triggers, frame processing, OCR and captions |
 | `crates/context-infer` | 3 | Task API, capability traits, `models/registry.ron` and the router |
 | `crates/context-infer-ort` | 3 | ONNX Runtime backend: PP-OCR and text embeddings |
 | `crates/context-infer-llama` | 3 | llama.cpp backend: generation with images and JSON schemas, GGUF embeddings |

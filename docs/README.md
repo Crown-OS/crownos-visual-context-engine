@@ -18,6 +18,7 @@ Scope: research report, architecture, and a phased implementation plan.
 | 12 | Performance targets and resource profiles | [06-performance.md](06-performance.md) |
 | 13 | IPC and API specifications | [07-api.md](07-api.md) |
 | 14–19 | Crate structure, phases, dependencies, testing, risks, MVP and roadmap | [08-implementation-plan.md](08-implementation-plan.md) |
+| 20–29 | What Suja and the agent workspace need, the audit, per-app and compositor signals, next-action prediction, privacy rules, VCE milestones | [09-signals-and-prediction.md](09-signals-and-prediction.md) |
 
 Every factual claim carries a confidence tag:
 
