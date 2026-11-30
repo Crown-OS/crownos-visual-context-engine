@@ -105,6 +105,11 @@ impl Sensitivity {
     }
 }
 
+/// The compositor puts each agent's windows on its own hidden output, `AGENT-<n>`. Clients
+/// older than per-agent workspaces share `HEADLESS-1`.
+const AGENT_OUTPUT_PREFIX: &str = "AGENT-";
+const SHARED_AGENT_OUTPUT: &str = "HEADLESS-1";
+
 /// Everything the compositor says about one window, kept current by the bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct WindowRecord {
@@ -119,4 +124,11 @@ pub struct WindowRecord {
     pub state: WindowState,
     pub content_type: ContentType,
     pub sensitivity: Sensitivity,
+}
+
+impl WindowRecord {
+    /// Whether an agent, not the user, works in this window.
+    pub fn is_on_agent_workspace(&self) -> bool {
+        self.output.starts_with(AGENT_OUTPUT_PREFIX) || self.output == SHARED_AGENT_OUTPUT
+    }
 }

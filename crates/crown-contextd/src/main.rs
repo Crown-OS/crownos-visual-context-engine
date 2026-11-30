@@ -4,6 +4,7 @@
 
 mod access;
 mod accessibility_host;
+mod agent_windows;
 mod api;
 mod capture;
 mod capture_output;

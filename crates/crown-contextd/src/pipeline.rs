@@ -20,6 +20,7 @@ use context_protocol::{CurrentContext, SegmentView};
 use context_store::{Write, WriteHandle};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::agent_windows::{Actor, AgentWindows, kept_for_agent};
 use crate::capture;
 use crate::capture_output::CaptureOutput;
 use crate::retention::Retention;
@@ -109,6 +110,7 @@ pub(crate) fn spawn(
                     scheduler: CaptureScheduler::default(),
                     capture_output: CaptureOutput::default(),
                     retention: Retention::default(),
+                    agent_windows: AgentWindows::default(),
                 };
                 worker.run(&observations, &stop);
             }
@@ -133,6 +135,7 @@ struct Worker {
     scheduler: CaptureScheduler,
     capture_output: CaptureOutput,
     retention: Retention,
+    agent_windows: AgentWindows,
 }
 
 impl Worker {
@@ -185,6 +188,10 @@ impl Worker {
             shared.observations_dropped += 1;
             return;
         };
+        if self.agent_windows.actor_of(&observation) == Actor::Agent {
+            self.observe_agent_window(&mut shared, &observation);
+            return;
+        }
         if let ObservationKind::WindowOpened(record) | ObservationKind::WindowChanged(record) =
             &observation.kind
         {
@@ -229,6 +236,41 @@ impl Worker {
                 });
             }
             self.last_snapshot = Instant::now();
+        }
+    }
+
+    /// Keeps the window events of an agent's window, and closes the user's segment of a window
+    /// that moved to an agent workspace.
+    fn observe_agent_window(&mut self, shared: &mut Shared, observation: &Observation) {
+        if !kept_for_agent(&observation.kind) {
+            return;
+        }
+        let app_key = match &observation.kind {
+            ObservationKind::WindowOpened(record) | ObservationKind::WindowChanged(record) => {
+                let app = self.apps.resolve(&record.app_id, record.pid);
+                let _ = self.writes.send(Write::App {
+                    app_key: app.app_key.clone(),
+                    app_id: app.app_id.clone(),
+                    name: app.name.clone(),
+                });
+                Some(app.app_key)
+            }
+            _ => None,
+        };
+        let _ = self.writes.send(Write::Event {
+            observation: observation.clone(),
+            app_key,
+            t_end: observation.t,
+        });
+        if let Some(window) = observation.window()
+            && shared.engine.window(window).is_some()
+        {
+            let handed_to_agent =
+                Observation::new(observation.t, ObservationKind::WindowClosed(window.clone()));
+            for event in shared.engine.ingest(&handed_to_agent) {
+                self.handle(event);
+            }
+            self.capture_output.forget_window(window);
         }
     }
 
@@ -607,6 +649,77 @@ mod tests {
         ));
     }
 
+    fn worker_with(shared: &Arc<Mutex<Shared>>, writer: &Writer) -> Worker {
+        let section = VisualContext {
+            enabled: true,
+            ..VisualContext::default()
+        };
+        let (events, _outbox) = tokio::sync::mpsc::unbounded_channel();
+        Worker {
+            policy: Arc::new(Policy::from_section(&section).unwrap()),
+            writes: writer.handle(),
+            shared: Arc::clone(shared),
+            events,
+            link: CompositorLink::default(),
+            apps: AppResolver::default(),
+            last_context: None,
+            pending_context: None,
+            last_snapshot: Instant::now(),
+            capturing: None,
+            scheduler: CaptureScheduler::default(),
+            capture_output: CaptureOutput::default(),
+            retention: Retention::default(),
+            agent_windows: AgentWindows::default(),
+        }
+    }
+
+    #[test]
+    fn a_window_on_an_agent_workspace_opens_no_segment_until_the_user_takes_it() {
+        let state_dir =
+            std::env::temp_dir().join(format!("crown-contextd-agent-{}", std::process::id()));
+        let writer = Writer::spawn(Store::open_dir(&state_dir).unwrap()).unwrap();
+        let shared = Arc::new(Mutex::new(Shared::new(true)));
+        let mut worker = worker_with(&shared, &writer);
+        let window = WindowIdent("w".into());
+        let on = |output: &str, seconds| {
+            Observation::new(
+                Timestamp::from_secs(seconds),
+                ObservationKind::WindowChanged(WindowRecord {
+                    ident: window.clone(),
+                    app_id: "org.gnome.TextEditor".into(),
+                    title: "notes.txt".into(),
+                    output: output.into(),
+                    ..WindowRecord::default()
+                }),
+            )
+        };
+        let focus = |seconds| {
+            Observation::new(
+                Timestamp::from_secs(seconds),
+                ObservationKind::Focus(Some(window.clone())),
+            )
+        };
+        worker.observe(on("DP-1", 1));
+        worker.observe(focus(2));
+        worker.observe(on("DP-1", 5));
+        assert!(shared.lock().unwrap().engine.window(&window).is_some());
+
+        worker.observe(on("AGENT-1", 6));
+        worker.observe(focus(7));
+        worker.observe(text(&["what the agent reads"], None));
+        {
+            let shared = shared.lock().unwrap();
+            assert!(shared.engine.window(&window).is_none());
+            assert!(shared.engine.open_segment_of(&window).is_none());
+        }
+
+        worker.observe(on("DP-1", 9));
+        assert!(shared.lock().unwrap().engine.window(&window).is_some());
+        drop(worker);
+        drop(writer);
+        let _ = std::fs::remove_dir_all(state_dir);
+    }
+
     #[test]
     fn admitted_text_with_a_secret_keeps_its_lines_without_values() {
         let state_dir =
@@ -632,6 +745,7 @@ mod tests {
             scheduler: CaptureScheduler::default(),
             capture_output: CaptureOutput::default(),
             retention: Retention::default(),
+            agent_windows: AgentWindows::default(),
         };
         worker.observe(Observation::new(
             Timestamp::now(),
