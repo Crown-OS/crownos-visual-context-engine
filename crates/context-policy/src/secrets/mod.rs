@@ -2,6 +2,7 @@
 
 mod documents;
 mod names;
+mod redaction;
 
 use std::sync::LazyLock;
 
@@ -11,6 +12,7 @@ use crate::util::luhn;
 
 pub use documents::is_secret_document;
 pub use names::secret_names;
+pub use redaction::{SECRET_PLACEHOLDER, redact_secrets};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SecretKind {

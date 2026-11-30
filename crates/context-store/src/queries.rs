@@ -39,6 +39,13 @@ pub struct TextHit {
     pub rank: f32,
 }
 
+/// Where a new run of the engine starts: after the ids the last run stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResumePoint {
+    pub next_segment: u64,
+    pub next_episode: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ForgetOutcome {
     pub events: u64,
@@ -501,7 +508,10 @@ pub(crate) fn forget(
     app_key: Option<&str>,
 ) -> Result<ForgetOutcome, StoreError> {
     let app_id = match app_key {
-        Some(key) => app_id_of(connection, key)?,
+        Some(key) => match app_id_of(connection, key)? {
+            Some(id) => Some(id),
+            None => return Ok(ForgetOutcome::default()),
+        },
         None => None,
     };
     let segment_ids: Vec<i64> = {
@@ -539,6 +549,23 @@ pub(crate) fn forget(
         [],
     )? as u64;
     Ok(outcome)
+}
+
+/// Closes the segments that the last run left open, because nothing extends them again, and
+/// gives the ids after the stored ones.
+pub(crate) fn resume_point(connection: &Connection) -> Result<ResumePoint, StoreError> {
+    connection.execute(
+        "UPDATE segments SET state = 'closed' WHERE state = 'open'",
+        [],
+    )?;
+    let next_id = |sql: &str| -> Result<u64, StoreError> {
+        let id: i64 = connection.query_row(sql, [], |row| row.get(0))?;
+        Ok(id.unsigned_abs())
+    };
+    Ok(ResumePoint {
+        next_segment: next_id("SELECT COALESCE(MAX(id), 0) + 1 FROM segments")?,
+        next_episode: next_id("SELECT COALESCE(MAX(id), 0) + 1 FROM episodes")?,
+    })
 }
 
 pub(crate) fn save_working_memory(

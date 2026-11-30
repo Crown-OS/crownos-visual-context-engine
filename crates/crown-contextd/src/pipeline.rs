@@ -15,7 +15,7 @@ use context_core::{
     Observation, ObservationKind, SessionState, Timestamp, WindowIdent, WindowRecord,
 };
 use context_engine::{EngineEvent, SegmentEvent};
-use context_policy::{Policy, find_secrets, secret_names};
+use context_policy::{Policy, find_secrets, redact_secrets, secret_names};
 use context_protocol::{CurrentContext, SegmentView};
 use context_store::{Write, WriteHandle};
 use tokio::sync::mpsc::UnboundedSender;
@@ -154,6 +154,7 @@ impl Worker {
     }
 
     fn observe(&mut self, observation: Observation) {
+        let observation = without_secrets_in_title(observation);
         let secret_window = window_with_secret(&observation).cloned();
         let shared = Arc::clone(&self.shared);
         let Ok(mut shared) = shared.lock() else {
@@ -197,8 +198,8 @@ impl Worker {
         }
         let app_key = observation
             .window()
-            .and_then(|ident| shared.engine.window(ident))
-            .map(|record| record.app_id.to_ascii_lowercase());
+            .and_then(|ident| shared.engine.app_of(ident))
+            .map(|app| app.app_key);
         if persisted(&observation.kind) {
             let _ = self.writes.send(Write::Event {
                 observation: observation.clone(),
@@ -441,6 +442,18 @@ impl Worker {
     }
 }
 
+/// A terminal shows its command line in the title, so a token typed in a command reaches the
+/// title. The value goes; the rest of the title stays.
+fn without_secrets_in_title(mut observation: Observation) -> Observation {
+    if let ObservationKind::WindowOpened(record) | ObservationKind::WindowChanged(record) =
+        &mut observation.kind
+        && let std::borrow::Cow::Owned(title) = redact_secrets(&record.title)
+    {
+        record.title = title;
+    }
+    observation
+}
+
 /// The window of text with a secret in it, from any source, or of a capture that saw one. Scanned
 /// before the shared state is locked, so the API never waits on the scan.
 fn window_with_secret(observation: &Observation) -> Option<&WindowIdent> {
@@ -506,6 +519,22 @@ const fn persisted(kind: &ObservationKind) -> bool {
     clippy::indexing_slicing
 )]
 mod tests {
+    #[test]
+    fn a_secret_in_a_window_title_is_replaced_and_the_rest_stays() {
+        let record = WindowRecord {
+            title: "export GITHUB_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij - kitty".into(),
+            ..WindowRecord::default()
+        };
+        let observation = without_secrets_in_title(Observation::new(
+            Timestamp::from_secs(1),
+            ObservationKind::WindowChanged(record),
+        ));
+        let ObservationKind::WindowChanged(record) = observation.kind else {
+            panic!("the kind changed");
+        };
+        assert_eq!(record.title, "export GITHUB_TOKEN=<secret> - kitty");
+    }
+
     use context_core::{TextSource, WindowIdent};
     use context_policy::VisualContext;
     use context_store::{Store, Writer};

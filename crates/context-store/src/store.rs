@@ -5,7 +5,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::key::{KeyError, load_or_create_key};
 use crate::migrations;
-use crate::queries::{self, EventRow, SegmentRow, TextHit};
+use crate::queries::{self, EventRow, ResumePoint, SegmentRow, TextHit};
 
 pub const DATABASE_FILE: &str = "context.db";
 
@@ -163,6 +163,15 @@ impl Store {
     /// Fails on a database error.
     pub fn search_locators(&self, query: &str, limit: u32) -> Result<Vec<SegmentId>, StoreError> {
         queries::search_locators(&self.connection, query, limit)
+    }
+
+    /// Call once at start, before the writer writes a segment.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn resume_point(&self) -> Result<ResumePoint, StoreError> {
+        queries::resume_point(&self.connection)
     }
 
     /// # Errors

@@ -185,3 +185,42 @@ fn the_database_needs_its_key() {
         .any(|window| window == &b"crownpositor"[..9]);
     assert_eq!(has_plaintext, !Store::is_encrypted());
 }
+
+#[test]
+fn a_restart_continues_after_the_stored_ids_and_closes_open_segments() {
+    let dir = scratch("resume");
+    let writer = Writer::spawn(Store::open_dir(&dir).unwrap()).unwrap();
+    seed(&writer);
+    let mut left_open = segment(3, 1_500, 1_600);
+    left_open.state = SegmentState::Open;
+    writer
+        .handle()
+        .send(Write::Segment(Box::new(left_open)))
+        .unwrap();
+    writer.handle().flush().unwrap();
+    let reader = Store::open_dir(&dir).unwrap();
+    let point = reader.resume_point().unwrap();
+    assert_eq!(point.next_segment, 4);
+    assert_eq!(point.next_episode, 1);
+    let third = reader.segment(SegmentId(3)).unwrap().unwrap();
+    assert_eq!(third.segment.state, SegmentState::Closed);
+}
+
+#[test]
+fn forgetting_an_unknown_app_removes_nothing() {
+    let dir = scratch("forget-unknown");
+    let writer = Writer::spawn(Store::open_dir(&dir).unwrap()).unwrap();
+    seed(&writer);
+    let outcome = writer
+        .handle()
+        .forget(
+            TimeRange::new(Timestamp(0), Timestamp::from_secs(10_000)),
+            Some("org.example.Unknown".into()),
+        )
+        .unwrap();
+    assert_eq!(outcome, context_store::ForgetOutcome::default());
+    let reader = Store::open_dir(&dir).unwrap();
+    assert_eq!(reader.count("segments").unwrap(), 2);
+    assert_eq!(reader.count("text_lines").unwrap(), 2);
+    assert_eq!(reader.count("events").unwrap(), 1);
+}

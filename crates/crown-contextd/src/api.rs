@@ -16,6 +16,7 @@ use crownos_config::schema::Scope;
 use crownos_ipc::{Caller, RemoteError, Server};
 
 use crate::access::{CallerScopes, Grants, redact_context};
+use crate::engine_pause::EnginePause;
 use crate::pipeline::Outgoing;
 use crate::shared::Shared;
 
@@ -27,6 +28,7 @@ pub(crate) struct Api {
     writes: WriteHandle,
     bridge: Option<BridgeHandle>,
     grants: Grants,
+    pause: EnginePause,
 }
 
 impl Api {
@@ -36,6 +38,7 @@ impl Api {
         writes: WriteHandle,
         bridge: Option<BridgeHandle>,
         grants: Grants,
+        pause: EnginePause,
     ) -> Self {
         Self {
             shared,
@@ -43,6 +46,7 @@ impl Api {
             writes,
             bridge,
             grants,
+            pause,
         }
     }
 
@@ -355,19 +359,18 @@ impl PeerHandler for Api {
         assertion: MemoryAssertion,
     ) -> Result<MemoryRef, RemoteError> {
         let scopes = self.authorize(caller, "remember", Some(Scope::MemoryWrite))?;
-        let now = Timestamp::now();
         self.audit(
             &scopes.actor(),
             "remember",
             format!(
-                "{:?} {}={} by {:?}",
-                assertion.kind, assertion.key, assertion.value, assertion.source
+                "{:?} {} by {:?}",
+                assertion.kind, assertion.key, assertion.source
             ),
         );
-        Ok(MemoryRef {
-            kind: MemoryKind::Note,
-            id: u64::try_from(now.0).unwrap_or(0),
-        })
+        Err(RemoteError::new(
+            RemoteError::HANDLER,
+            "remember stores nothing yet",
+        ))
     }
 
     fn forget(
@@ -399,22 +402,7 @@ impl PeerHandler for Api {
         let Ok(scopes) = self.authorize(caller, "pause", Some(Scope::Pause)) else {
             return;
         };
-        if let Ok(mut shared) = self.shared.lock() {
-            shared.paused = true;
-            shared.pause_reason = Some(if seconds == 0 {
-                "paused until resumed".to_owned()
-            } else {
-                format!("paused for {seconds} s")
-            });
-            let paused = context_core::Observation::new(
-                Timestamp::now(),
-                context_core::ObservationKind::Paused {
-                    paused: true,
-                    origin: context_core::PauseOrigin::Engine,
-                },
-            );
-            shared.engine.ingest(&paused);
-        }
+        self.pause.pause(seconds);
         self.audit(&scopes.actor(), "pause", seconds.to_string());
     }
 
@@ -422,18 +410,7 @@ impl PeerHandler for Api {
         let Ok(scopes) = self.authorize(caller, "resume", Some(Scope::Pause)) else {
             return;
         };
-        if let Ok(mut shared) = self.shared.lock() {
-            shared.paused = false;
-            shared.pause_reason = None;
-            let resumed = context_core::Observation::new(
-                Timestamp::now(),
-                context_core::ObservationKind::Paused {
-                    paused: false,
-                    origin: context_core::PauseOrigin::Engine,
-                },
-            );
-            shared.engine.ingest(&resumed);
-        }
+        self.pause.resume();
         self.audit(&scopes.actor(), "resume", String::new());
     }
 }

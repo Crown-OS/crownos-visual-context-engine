@@ -58,11 +58,13 @@ Result: if the VCE does nothing, agent work goes into the user's memories, and t
 | B7 | Window titles are not scanned for secrets | `pipeline.rs:435-443` checks only `Text` and `Frame` | A token in a terminal title is stored [V] |
 | B8 | The compositor never sends `selection` or `session=idle` | `crownpositor/protocols/src/crownos_context/mod.rs:327-345` has no caller | The Copy capture trigger and the idle path are dead [V] |
 | B9 | Injected input counts as user input, also on the lock screen | `crownpositor/compositor/src/input/mod.rs:25-28` counts before the lock check; `input/injected.rs` feeds `process_input_event` | Agent typing and lock-screen keys go to the last focused window [V] |
-| B10 | No retention | `retention_days` is not read by any crate | Data grows without limit [V] |
+| B10 | ~~No retention~~ Wrong: `crown-contextd/src/retention.rs` forgets everything older than `retention_days` once an hour (commit 99bc3c6). The audit missed it | — |
 
 ### 21.2 Secret filter gaps
 
-`context-policy/src/secrets.rs:46-91` has 8 rules. A match drops the observation.
+Status 2026-11-30: commit 99bc3c6 fixed the name rule, added the prefixes below except `sk_live_` and database URLs, and keeps `NAME=<secret>` lines instead of dropping the observation. V0 adds span redaction of window titles. What follows is the state before 99bc3c6.
+
+`context-policy/src/secrets.rs:46-91` had 8 rules. A match dropped the observation.
 
 - `\b` does not match between `_` and a letter. So `OPENAI_API_KEY=…`, `GITHUB_TOKEN=…` and `NVIDIA_NIM_API_KEY=…` do not match the keyword rule [V].
 - `sk-[A-Za-z0-9]{20,}` does not match `sk-proj-…` or `sk-ant-…` [V].

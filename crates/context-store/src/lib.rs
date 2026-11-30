@@ -10,6 +10,6 @@ mod store;
 mod writer;
 
 pub use key::{KEY_FILE, KeyError, load_or_create_key};
-pub use queries::{EventRow, ForgetOutcome, SegmentRow, TextHit, TextLine};
+pub use queries::{EventRow, ForgetOutcome, ResumePoint, SegmentRow, TextHit, TextLine};
 pub use store::{DATABASE_FILE, Store, StoreError};
 pub use writer::{Write, WriteHandle, Writer};

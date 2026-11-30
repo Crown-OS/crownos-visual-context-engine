@@ -7,11 +7,13 @@ mod accessibility_host;
 mod api;
 mod capture;
 mod capture_output;
+mod engine_pause;
 mod local_sensitivity;
 mod logging;
 mod pipeline;
 #[cfg(test)]
 mod pipeline_privacy_tests;
+mod resume;
 mod retention;
 mod shared;
 mod sleep_guard;
@@ -103,7 +105,8 @@ async fn main() -> Result<()> {
     };
 
     let (outlet, observations) = mpsc::sync_channel(OBSERVATION_QUEUE);
-    let shared = Arc::new(Mutex::new(Shared::new(section.enabled)));
+    let engine = resume::resumed_engine(&reader).context("resuming from the store")?;
+    let shared = Arc::new(Mutex::new(Shared::with_engine(engine, section.enabled)));
     let readings = RecentReadings::default();
     let accessibility = if observes_the_compositor {
         let host = ContextHost::new(link.clone(), Arc::clone(&policy), Arc::clone(&shared));
@@ -145,6 +148,7 @@ async fn main() -> Result<()> {
     } else {
         None
     };
+    let engine_pause = engine_pause::EnginePause::new(Arc::clone(&shared), outlet.clone());
     let bridge = match &cli.replay {
         Some(path) => {
             let text = std::fs::read_to_string(path)
@@ -194,6 +198,7 @@ async fn main() -> Result<()> {
         writer.handle(),
         bridge,
         grants.clone(),
+        engine_pause,
     ));
     let parked = RefCell::new(Parked::default());
     let mut outbox = outbox;

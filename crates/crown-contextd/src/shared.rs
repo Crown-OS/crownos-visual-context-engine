@@ -11,6 +11,8 @@ pub(crate) struct Shared {
     pub(crate) enabled: bool,
     pub(crate) paused: bool,
     pub(crate) pause_reason: Option<String>,
+    /// Counts pauses and resumes, so the timer of a replaced pause ends nothing.
+    pub(crate) pause_generation: u64,
     pub(crate) observations_seen: u64,
     pub(crate) observations_dropped: u64,
     /// Windows the engine itself holds as sensitive, for capture and the a11y collector alike.
@@ -18,12 +20,18 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    #[cfg(test)]
     pub(crate) fn new(enabled: bool) -> Self {
+        Self::with_engine(Engine::default(), enabled)
+    }
+
+    pub(crate) fn with_engine(engine: Engine, enabled: bool) -> Self {
         Self {
-            engine: Engine::default(),
+            engine,
             enabled,
             paused: false,
             pause_reason: None,
+            pause_generation: 0,
             observations_seen: 0,
             observations_dropped: 0,
             locally_sensitive: LocalSensitivity::default(),

@@ -76,11 +76,18 @@ impl WorkingMemory {
         serde_json::to_vec(self)
     }
 
+    /// What stays true across a restart: the recent documents. The focus and the open segment
+    /// and episode come again from the compositor.
+    ///
     /// # Errors
     ///
     /// Fails when the snapshot is from another version.
     pub fn restore(bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        serde_json::from_slice(bytes)
+        let saved: Self = serde_json::from_slice(bytes)?;
+        Ok(Self {
+            recent_documents: saved.recent_documents,
+            ..Self::default()
+        })
     }
 }
 
