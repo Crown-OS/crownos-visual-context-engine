@@ -69,6 +69,17 @@ enum Command {
     },
     /// Observe again.
     Resume,
+    /// The most likely next actions, most likely first.
+    Predict {
+        #[arg(long, default_value_t = 5)]
+        count: u32,
+    },
+    /// The context pack an assistant gets: context, predictions, actions, facts, preferences,
+    /// screen text and related memories.
+    Pack {
+        #[arg(long, default_value_t = 1_000)]
+        budget_tokens: u32,
+    },
     /// Report a finished shell command. The CrownOS shell hook calls this after each command;
     /// only the program and its subcommand leave this process.
     #[command(hide = true)]
@@ -261,6 +272,27 @@ fn main() -> Result<()> {
         }
         Command::Pause { seconds } => client.pause(seconds)?,
         Command::Resume => client.resume()?,
+        Command::Predict { count } => {
+            let pending = client.predict_next(count)?;
+            let predictions = client.wait(pending, REPLY_TIMEOUT)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&predictions)?);
+            } else {
+                for next in predictions {
+                    println!(
+                        "{:>5.1} %  {}  ({})",
+                        next.probability * 100.0,
+                        next.action,
+                        next.source
+                    );
+                }
+            }
+        }
+        Command::Pack { budget_tokens } => {
+            let pending = client.context_pack(budget_tokens)?;
+            let pack = client.wait(pending, REPLY_TIMEOUT)?;
+            println!("{}", serde_json::to_string_pretty(&pack)?);
+        }
         Command::ShellHook { .. } => {}
     }
     Ok(())
