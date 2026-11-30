@@ -49,6 +49,12 @@ impl KeyNames {
         self.last_read = Some(stamp);
         Some(names)
     }
+
+    /// Lets the next read give the names again, as when the window gets the focus again and
+    /// a new segment opens for it.
+    pub(crate) fn forget_last_read(&mut self) {
+        self.last_read = None;
+    }
 }
 
 fn names_in(path: &Path) -> Vec<String> {
@@ -136,6 +142,8 @@ mod tests {
         let mut names = KeyNames::default();
         assert!(names.read_for(&window).is_some());
         assert!(names.read_for(&window).is_none());
+        names.forget_last_read();
+        assert!(names.read_for(&window).is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 

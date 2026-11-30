@@ -296,9 +296,13 @@ impl Worker {
     }
 
     /// Reads the names of the key file that the focused window shows, as a follow-up text.
+    /// Each focus reads again, because the segment that the focus opens needs the names too.
     fn read_key_names(&mut self, shared: &Shared, observation: &Observation) {
         let window = match &observation.kind {
-            ObservationKind::Focus(Some(window)) => window,
+            ObservationKind::Focus(Some(window)) => {
+                self.key_names.forget_last_read();
+                window
+            }
             ObservationKind::WindowChanged(record) => &record.ident,
             _ => return,
         };
