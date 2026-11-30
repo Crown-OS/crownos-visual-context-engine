@@ -18,8 +18,8 @@ pub use ids::{
     EntityId, EpisodeId, EventId, FactId, FrameId, MemoryKind, MemoryRef, ProjectId, SegmentId,
 };
 pub use observation::{
-    CommandRun, FrameRecord, InputCounts, Observation, ObservationKind, PauseOrigin, SelectionKind,
-    SessionState, TextSource, Trigger,
+    CommandRun, FrameRecord, InputCounts, InteractionKind, Observation, ObservationKind, Origin,
+    PauseOrigin, SelectionKind, SessionState, TextSource, Trigger,
 };
 pub use segment::{
     ActivityLabel, DocKey, Episode, EpisodeLevel, InputProfile, Segment, SegmentState,

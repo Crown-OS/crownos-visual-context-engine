@@ -101,6 +101,44 @@ pub enum ObservationKind {
     Frame(FrameRecord),
     /// A shell command finished, as the shell hook reports it.
     Command(CommandRun),
+    /// How the user, or someone else, moved around the desktop (context protocol v3).
+    Interaction {
+        kind: InteractionKind,
+        /// An action name, a switch method or a MIME class; never typed text or key names.
+        detail: String,
+        origin: Origin,
+    },
+    /// An agent started, finished or lost its task.
+    AgentTask {
+        agent: String,
+        tag: String,
+        state: crate::AgentTaskState,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InteractionKind {
+    WorkspaceSwitched,
+    WindowSwitched,
+    KeybindAction,
+    OverviewOpened,
+    LauncherOpened,
+    DockActivated,
+    WindowMovedToWorkspace,
+    WindowClosed,
+    ClipboardSet,
+    ClipboardPasted,
+    FocusChanged,
+}
+
+/// Who caused an interaction. Only `User` is the user's own doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Origin {
+    User,
+    Agent,
+    Injector,
+    WindowControl,
+    Client,
 }
 
 /// What is kept of one shell command: its head, never its arguments.
@@ -159,7 +197,9 @@ impl Observation {
             ObservationKind::Session(_)
             | ObservationKind::Paused { .. }
             | ObservationKind::Notification { .. }
-            | ObservationKind::Command(_) => None,
+            | ObservationKind::Command(_)
+            | ObservationKind::Interaction { .. }
+            | ObservationKind::AgentTask { .. } => None,
         }
     }
 }

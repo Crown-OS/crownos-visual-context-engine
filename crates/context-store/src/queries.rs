@@ -119,6 +119,8 @@ const fn kind_name(observation: &Observation) -> &'static str {
         Notification { .. } => "notification",
         Frame(_) => "frame",
         Command(_) => "command",
+        Interaction { .. } => "interaction",
+        AgentTask { .. } => "agent_task",
     }
 }
 

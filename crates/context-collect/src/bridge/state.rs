@@ -56,7 +56,7 @@ impl BridgeState {
         outlet: Outlet,
         link: CompositorLink,
     ) -> Result<Self, BridgeError> {
-        let manager: CrownosContextManagerV1 = globals.bind(handle, 1..=2, ())?;
+        let manager: CrownosContextManagerV1 = globals.bind(handle, 1..=3, ())?;
         Ok(Self {
             manager,
             outlet,

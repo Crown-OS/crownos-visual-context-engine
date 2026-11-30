@@ -1,6 +1,7 @@
 use context_core::{
-    ContentType, InputCounts, Micros, ObservationKind, PauseOrigin, Placement, Sandbox,
-    SelectionKind, Sensitivity, SessionState, WindowIdent, WindowState,
+    AgentTaskState, ContentType, InputCounts, InteractionKind, Micros, ObservationKind, Origin,
+    PauseOrigin, Placement, Sandbox, SelectionKind, Sensitivity, SessionState, WindowIdent,
+    WindowState,
 };
 use crownos_protocols::context::v1::client::crownos_context_manager_v1::{
     self, CrownosContextManagerV1,
@@ -141,6 +142,38 @@ impl Dispatch<CrownosContextManagerV1, ()> for BridgeState {
                     origin,
                 });
             }
+            Event::Interaction {
+                kind,
+                detail,
+                origin,
+            } => {
+                if let Some(kind) = interaction_kind(kind) {
+                    state.emit(ObservationKind::Interaction {
+                        kind,
+                        detail,
+                        origin: interaction_origin(origin),
+                    });
+                }
+            }
+            Event::InjectedActivity { .. } => {}
+            Event::Task {
+                agent,
+                tag,
+                state: task,
+            } => {
+                use crownos_context_manager_v1::TaskState;
+                let task = match task {
+                    WEnum::Value(TaskState::Started) => AgentTaskState::Started,
+                    WEnum::Value(TaskState::Finished) => AgentTaskState::Finished,
+                    WEnum::Value(TaskState::TakenOver) => AgentTaskState::TakenOver,
+                    _ => return,
+                };
+                state.emit(ObservationKind::AgentTask {
+                    agent,
+                    tag,
+                    state: task,
+                });
+            }
             Event::Done => state.initial_done = true,
             Event::Scope { scope } => {
                 let bits = match scope {
@@ -231,5 +264,40 @@ impl Dispatch<CrownosContextWindowV1, WindowData> for BridgeState {
             Event::Closed => state.window_closed(window),
             _ => {}
         }
+    }
+}
+
+const fn interaction_kind(
+    kind: WEnum<crownos_context_manager_v1::InteractionKind>,
+) -> Option<InteractionKind> {
+    use crownos_context_manager_v1::InteractionKind as Wire;
+    let WEnum::Value(kind) = kind else {
+        return None;
+    };
+    Some(match kind {
+        Wire::WorkspaceSwitched => InteractionKind::WorkspaceSwitched,
+        Wire::WindowSwitched => InteractionKind::WindowSwitched,
+        Wire::KeybindAction => InteractionKind::KeybindAction,
+        Wire::OverviewOpened => InteractionKind::OverviewOpened,
+        Wire::LauncherOpened => InteractionKind::LauncherOpened,
+        Wire::DockActivated => InteractionKind::DockActivated,
+        Wire::WindowMovedToWorkspace => InteractionKind::WindowMovedToWorkspace,
+        Wire::WindowClosed => InteractionKind::WindowClosed,
+        Wire::ClipboardSet => InteractionKind::ClipboardSet,
+        Wire::ClipboardPasted => InteractionKind::ClipboardPasted,
+        Wire::FocusChanged => InteractionKind::FocusChanged,
+        _ => return None,
+    })
+}
+
+/// An origin this engine does not know is not the user's.
+const fn interaction_origin(origin: WEnum<crownos_context_manager_v1::InteractionOrigin>) -> Origin {
+    use crownos_context_manager_v1::InteractionOrigin as Wire;
+    match origin {
+        WEnum::Value(Wire::User) => Origin::User,
+        WEnum::Value(Wire::Agent) => Origin::Agent,
+        WEnum::Value(Wire::Injector) => Origin::Injector,
+        WEnum::Value(Wire::WindowControl) => Origin::WindowControl,
+        _ => Origin::Client,
     }
 }

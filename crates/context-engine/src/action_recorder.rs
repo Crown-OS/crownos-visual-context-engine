@@ -3,8 +3,8 @@
 //! and a command becomes its head.
 
 use context_core::{
-    Action, AppRef, DocKey, Observation, ObservationKind, ScreenStateKind, Segment, SelectionKind,
-    TextSource, TimedAction, WindowRecord,
+    Action, AppRef, DocKey, InteractionKind, Observation, ObservationKind, Origin, ScreenStateKind,
+    Segment, SelectionKind, SwitchVia, TextSource, TimedAction, WindowRecord,
 };
 
 /// Printable keys in one 2 s interval that count as typing, not as a shortcut or a correction.
@@ -13,6 +13,8 @@ const TYPING_KEYS: u32 = 12;
 #[derive(Debug, Default)]
 pub struct ActionRecorder {
     typing: bool,
+    /// The compositor said that the next focus change is not the user's.
+    focus_from_elsewhere: bool,
 }
 
 impl ActionRecorder {
@@ -26,6 +28,23 @@ impl ActionRecorder {
         let at = observation.t;
         let action = |action| vec![TimedAction::new(action, at)];
         match &observation.kind {
+            ObservationKind::Interaction {
+                kind: InteractionKind::FocusChanged,
+                origin,
+                ..
+            } => {
+                self.focus_from_elsewhere = *origin != Origin::User;
+                Vec::new()
+            }
+            ObservationKind::Interaction {
+                kind,
+                detail,
+                origin: Origin::User,
+            } => interaction_action(*kind, detail).map_or_else(Vec::new, action),
+            ObservationKind::AgentTask { state, .. } => action(Action::AgentTask { state: *state }),
+            ObservationKind::Focus(Some(_)) if std::mem::take(&mut self.focus_from_elsewhere) => {
+                Vec::new()
+            }
             ObservationKind::Focus(Some(_)) => app.map_or_else(Vec::new, |app| {
                 let sensitive = window.is_some_and(|record| record.sensitivity.any());
                 action(Action::Focus {
@@ -89,6 +108,48 @@ impl ActionRecorder {
             DocKey::Document(_) | DocKey::Title(_) => return None,
         };
         Some(TimedAction::new(action, segment.range.start))
+    }
+}
+
+/// The action of an interaction of the user. A clipboard copy comes as the selection event
+/// too, so it is counted there once.
+fn interaction_action(kind: InteractionKind, detail: &str) -> Option<Action> {
+    match kind {
+        InteractionKind::WorkspaceSwitched => Some(Action::SwitchWorkspace),
+        InteractionKind::WindowSwitched => {
+            switch_via(detail).map(|via| Action::SwitchWindow { via })
+        }
+        InteractionKind::DockActivated => Some(Action::SwitchWindow {
+            via: SwitchVia::Dock,
+        }),
+        InteractionKind::KeybindAction if !detail.is_empty() => Some(Action::Keybind {
+            action: detail.to_owned(),
+        }),
+        InteractionKind::OverviewOpened => Some(Action::Keybind {
+            action: "overview".to_owned(),
+        }),
+        InteractionKind::LauncherOpened => Some(Action::Keybind {
+            action: "launcher".to_owned(),
+        }),
+        InteractionKind::ClipboardPasted => Some(Action::PasteBurst),
+        InteractionKind::KeybindAction
+        | InteractionKind::WindowMovedToWorkspace
+        | InteractionKind::WindowClosed
+        | InteractionKind::ClipboardSet
+        | InteractionKind::FocusChanged => None,
+    }
+}
+
+fn switch_via(detail: &str) -> Option<SwitchVia> {
+    match detail {
+        "alt_tab" => Some(SwitchVia::AltTab),
+        "overview" => Some(SwitchVia::Overview),
+        "launcher" => Some(SwitchVia::Launcher),
+        "dock" => Some(SwitchVia::Dock),
+        "click" => Some(SwitchVia::Click),
+        "keybind" => Some(SwitchVia::Keybind),
+        "activation" => Some(SwitchVia::Activation),
+        _ => None,
     }
 }
 
@@ -167,6 +228,70 @@ mod tests {
                 "command_result(cargo test, failed)"
             ]
         );
+    }
+
+    fn interaction(kind: InteractionKind, detail: &str, origin: Origin) -> Observation {
+        Observation::new(
+            Timestamp::from_secs(1),
+            ObservationKind::Interaction {
+                kind,
+                detail: detail.into(),
+                origin,
+            },
+        )
+    }
+
+    #[test]
+    fn interactions_of_the_user_are_actions_and_others_are_not() {
+        let mut recorder = ActionRecorder::default();
+        let actions = recorder.observe(
+            &interaction(InteractionKind::WindowSwitched, "alt_tab", Origin::User),
+            None,
+            None,
+        );
+        assert_eq!(
+            actions.first().map(|a| a.action().to_string()).as_deref(),
+            Some("switch_window(AltTab)")
+        );
+        assert!(
+            recorder
+                .observe(
+                    &interaction(InteractionKind::WorkspaceSwitched, "", Origin::Agent),
+                    None,
+                    None
+                )
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_focus_that_window_control_moved_is_not_the_users() {
+        let mut recorder = ActionRecorder::default();
+        let app = AppRef {
+            app_key: "code".into(),
+            app_id: "code".into(),
+            name: "Code".into(),
+        };
+        let focus = Observation::new(
+            Timestamp::from_secs(2),
+            ObservationKind::Focus(Some(WindowIdent("w".into()))),
+        );
+        recorder.observe(
+            &interaction(
+                InteractionKind::FocusChanged,
+                "window_control",
+                Origin::WindowControl,
+            ),
+            None,
+            None,
+        );
+        assert!(recorder.observe(&focus, None, Some(&app)).is_empty());
+        recorder.observe(
+            &interaction(InteractionKind::FocusChanged, "click", Origin::User),
+            None,
+            None,
+        );
+        assert_eq!(recorder.observe(&focus, None, Some(&app)).len(), 1);
     }
 
     #[test]
