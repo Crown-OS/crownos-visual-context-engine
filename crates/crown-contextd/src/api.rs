@@ -16,7 +16,7 @@ use context_store::{Store, Write, WriteHandle};
 use crownos_config::schema::Scope;
 use crownos_ipc::{Caller, RemoteError, Server};
 
-use crate::access::{CallerScopes, Grants, redact_context};
+use crate::access::{CallerScopes, Grants, is_shell_hook, redact_context};
 use crate::api_inlet::ApiInlet;
 use crate::browser::BrowserReports;
 use crate::context_pack::Snapshot;
@@ -34,8 +34,7 @@ fn preference_context(project: Option<&str>) -> String {
         |project| format!("project:{project}"),
     )
 }
-/// The program that the shell hook runs; only it may report commands.
-const SHELL_HOOK_PROGRAM: &str = "/usr/bin/crown-context";
+
 const MAX_COMMAND_HEAD: usize = 80;
 const MAX_DIRECTORY: usize = 4096;
 
@@ -561,7 +560,7 @@ impl PeerHandler for Api {
     }
 
     fn report_command(&mut self, caller: Caller<'_>, report: CommandReport) {
-        if !self.grants.is_program(caller, SHELL_HOOK_PROGRAM) {
+        if !is_shell_hook(&self.grants, caller) {
             self.audit(
                 &self.grants.of(caller).actor(),
                 "refused",
