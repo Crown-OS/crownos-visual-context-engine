@@ -7,6 +7,7 @@ mod accessibility_host;
 mod agent_windows;
 mod api;
 mod api_inlet;
+mod browser;
 mod capture;
 mod capture_output;
 mod key_names;
@@ -40,7 +41,7 @@ use crownos_config::schema::{ContextAccess, ContextDecision};
 use crownos_ipc::adapter::tokio::serve_with_outbox;
 use crownos_ipc::{Caller, Error as IpcError, ServiceBuilder};
 
-use crate::access::{Grants, Parked, answer_parked, park_or_refuse};
+use crate::access::{Grants, Parked, answer_parked, is_browser_host, park_or_refuse};
 use crate::accessibility_host::ContextHost;
 use crate::shared::Shared;
 use crate::util::paths::state_dir;
@@ -107,6 +108,8 @@ async fn main() -> Result<()> {
     };
 
     let (outlet, observations) = mpsc::sync_channel(OBSERVATION_QUEUE);
+    let browser_reports =
+        browser::BrowserReports::new(observes_the_compositor.then(|| outlet.clone()));
     let engine = resume::resumed_engine(&reader).context("resuming from the store")?;
     let shared = Arc::new(Mutex::new(Shared::with_engine(engine, section.enabled)));
     let readings = RecentReadings::default();
@@ -201,6 +204,7 @@ async fn main() -> Result<()> {
         bridge,
         grants.clone(),
         api_inlet,
+        browser_reports,
     ));
     let parked = RefCell::new(Parked::default());
     let mut outbox = outbox;
@@ -211,7 +215,7 @@ async fn main() -> Result<()> {
                 let key = server
                     .credentials(peer)
                     .and_then(|credentials| grants.key_of(Caller { peer, credentials }));
-                if let Some(key) = key.filter(|key| grants.decide(Some(key)) == ContextDecision::Ask) {
+                if let Some(key) = key.filter(|key| !is_browser_host(key) && grants.decide(Some(key)) == ContextDecision::Ask) {
                     park_or_refuse(server, &mut parked.borrow_mut(), key, peer, message, &questions);
                     return Ok(true);
                 }

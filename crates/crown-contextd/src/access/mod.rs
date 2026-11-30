@@ -1,6 +1,7 @@
 //! Who may ask the Context API what: the grants of `context_access.ron`,
 //! checked per request against the caller's `AppKey`.
 
+mod browser_host;
 mod consent_dialog;
 mod first_use;
 mod parked;
@@ -17,6 +18,9 @@ use crownos_ipc::{Caller, PeerId, RemoteError};
 
 use crate::util::flatpak_app::flatpak_app_id;
 
+#[cfg(test)]
+pub(crate) use browser_host::BROWSER_HOST_EXECUTABLE;
+pub(crate) use browser_host::is_browser_host;
 pub(crate) use consent_dialog::AccessAnswer;
 pub(crate) use first_use::{answer_parked, park_or_refuse};
 pub(crate) use parked::Parked;

@@ -210,12 +210,18 @@ const DOMAINS: &[(&[&str], ActivityLabel)] = &[
     ),
 ];
 
+/// Whether the app id names a web browser.
+pub fn is_browser(app_id: &str) -> bool {
+    let app = app_id.to_ascii_lowercase();
+    BROWSERS.iter().any(|browser| app.contains(browser))
+}
+
 /// The label and its confidence, from the app id, the document URL and the title.
 pub fn classify(app_id: &str, url: Option<&str>, title: &str) -> (ActivityLabel, f32) {
-    let app = app_id.to_ascii_lowercase();
-    if BROWSERS.iter().any(|browser| app.contains(browser)) {
+    if is_browser(app_id) {
         return classify_page(url, title);
     }
+    let app = app_id.to_ascii_lowercase();
     for (names, label) in APPS {
         if names.iter().any(|name| app.contains(name)) {
             return (*label, APP_CONFIDENCE);

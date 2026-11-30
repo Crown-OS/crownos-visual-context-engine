@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "CrownOS Context",
+  "version": "0.1.0",
+  "description": "Tells the CrownOS context engine which page you see. It never sends page text or what you type.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA39xsNbJjyP8d4BzMkdsU+uZVCw3TNRHcDov0whXrBjevOKHhJLzlzivvHfIA8qqQcUAYYtPaGpDWJBPxGspHPPAtvwaFsH4PdYbQwkseU6ct16X9n0LwxnpjjwibRzBKTN8rSywZEecpXIGYxEcL3aL22IpR8nWES5s7u0m25cTOdjqFNPrX/vJbh26iyjCi+FvfzFpoYW2efVfwJo3hBvtE/7aa7CeoTmgtCZdjJiimz4HrH7LSj18AKKEsALZzXSPwJeJ6epW1r4odu2HfdZuMrBPzsOa8aajC2nDfzJTqiiQ+Ygfqnqbegn57YYv34ZItR1xXvFHTs9iHyjef0QIDAQAB",
+  "minimum_chrome_version": "121",
+  "permissions": ["nativeMessaging", "tabs"],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "context@crownos.org",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  }
+}

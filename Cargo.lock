@@ -589,8 +589,11 @@ dependencies = [
  "context-core",
  "context-eval",
  "context-protocol",
+ "regex",
+ "ron",
  "serde",
  "serde_json",
+ "thiserror",
  "url",
 ]
 
@@ -800,6 +803,19 @@ dependencies = [
  "crownos-ipc",
  "rustix",
  "serde_json",
+]
+
+[[package]]
+name = "crown-context-browser"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "context-protocol",
+ "crownos-ipc",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "url",
 ]
 
 [[package]]

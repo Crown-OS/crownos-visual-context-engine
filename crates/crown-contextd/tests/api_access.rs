@@ -8,8 +8,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use context_protocol::context::{Client, current_context, explain, status};
-use context_protocol::{MemoryKind, MemoryRef};
+use context_protocol::context::{Client, current_context, explain, report_browser, status};
+use context_protocol::{BrowserReport, MemoryKind, MemoryRef};
 use crownos_ipc::{Error, RemoteError};
 
 const TIMEOUT: Option<Duration> = Some(Duration::from_secs(5));
@@ -158,6 +158,56 @@ fn a_caller_without_a_grant_waits_for_the_question_and_gets_a_clear_refusal() ->
             if error.code == RemoteError::UNAUTHORIZED
                 && error.message.contains("nobody answered") => {}
         other => bail!("a caller without a grant got {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    Ok(())
+}
+
+#[test]
+fn only_the_browser_host_may_send_browser_reports() -> anyhow::Result<()> {
+    let scratch = PathBuf::from(format!("/tmp/w1b-ctxd-{}-browser", std::process::id()));
+    let config = scratch.join("config");
+    let state = scratch.join("state");
+    let sockets = scratch.join("rt");
+    for directory in [&config, &state, &sockets] {
+        std::fs::create_dir_all(directory)?;
+    }
+    let trace = scratch.join("trace.json");
+    std::fs::write(&trace, r#"{"seed":0,"observations":[],"gold":[]}"#)?;
+    let this_test = std::env::current_exe()?;
+    std::fs::write(
+        config.join("context_access.ron"),
+        grants(&this_test, "Metadata, Text, MemoryWrite"),
+    )?;
+
+    let _daemon = KilledOnDrop(
+        Command::new(env!("CARGO_BIN_EXE_crown-contextd"))
+            .arg("--replay")
+            .arg(&trace)
+            .arg("--state-dir")
+            .arg(&state)
+            .arg("--socket-dir")
+            .arg(&sockets)
+            .env("CROWN_CONFIG_DIR", &config)
+            .env("XDG_RUNTIME_DIR", &sockets)
+            .env("DBUS_SESSION_BUS_ADDRESS", NO_SESSION_BUS)
+            .env("WAYLAND_DISPLAY", NO_DISPLAY)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?,
+    );
+    let socket = sockets.join(format!("{}.sock", context_protocol::SERVICE));
+    wait_until("the context socket", || socket.exists())?;
+
+    let mut client = Client::connect_in(&sockets)?;
+    let report = report_browser {
+        report: BrowserReport::incognito(),
+    };
+    match client.call_blocking::<report_browser>(&report, Vec::new(), TIMEOUT) {
+        Err(Error::Remote(error))
+            if error.code == RemoteError::UNAUTHORIZED
+                && error.message.contains("crown-context-browser") => {}
+        other => bail!("a caller that is not the browser host got {other:?}"),
     }
     let _ = std::fs::remove_dir_all(&scratch);
     Ok(())

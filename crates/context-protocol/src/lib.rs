@@ -2,10 +2,12 @@
 //! the Inspector ask the engine, and what it tells them. Postcard is positional, so fields are
 //! only ever appended; a breaking change renames the service.
 
+mod browser;
 mod command_types;
 mod inference_types;
 mod types;
 
+pub use browser::*;
 pub use command_types::CommandReport;
 pub use inference_types::*;
 pub use types::*;
@@ -39,6 +41,8 @@ crownos_ipc::protocol! {
         /// A shell command finished. Only the shell hook, `crown-context shell-hook`, may
         /// send it.
         notify report_command(report: CommandReport);
+        /// What the browser extension saw in the focused tab. Only `crown-context-browser` may send it.
+        fn report_browser(report: BrowserReport);
 
         /// The current context changed; coalesced, at most a few per second.
         event ContextChanged { context: CurrentContext };

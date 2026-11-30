@@ -1,0 +1,24 @@
+[package]
+name = "crown-context-browser"
+description = "Native messaging host of the CrownOS browser extension: tells the visual context engine what the focused tab is"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "crown-context-browser"
+path = "src/main.rs"
+
+[dependencies]
+context-protocol = { workspace = true }
+crownos-ipc = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+
+[lints]
+workspace = true
