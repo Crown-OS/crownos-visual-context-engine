@@ -166,7 +166,7 @@ fn run_case(case: u64, width: u32, height: u32, lines: Vec<String>) {
         Arc::new(Mutex::new(Shared::new(true))),
         events,
         CompositorLink::with_engine_scope(),
-        None,
+        pipeline::Services::default(),
     )
     .unwrap();
 
@@ -267,7 +267,7 @@ fn run_pipeline(case: u64, kinds: Vec<ObservationKind>) -> PathBuf {
         Arc::new(Mutex::new(Shared::new(true))),
         events,
         CompositorLink::with_engine_scope(),
-        None,
+        pipeline::Services::default(),
     )
     .unwrap();
     let now = Timestamp::now();

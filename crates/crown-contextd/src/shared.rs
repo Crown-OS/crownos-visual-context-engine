@@ -5,6 +5,7 @@ use context_protocol::CaptureState;
 
 use crate::local_sensitivity::LocalSensitivity;
 use crate::prediction::NextActions;
+use crate::retrieval::RelatedCache;
 
 #[derive(Debug)]
 pub(crate) struct Shared {
@@ -19,6 +20,7 @@ pub(crate) struct Shared {
     /// Windows the engine itself holds as sensitive, for capture and the a11y collector alike.
     pub(crate) locally_sensitive: LocalSensitivity,
     pub(crate) next_actions: NextActions,
+    pub(crate) related: RelatedCache,
 }
 
 impl Shared {
@@ -38,6 +40,7 @@ impl Shared {
             observations_dropped: 0,
             locally_sensitive: LocalSensitivity::default(),
             next_actions,
+            related: RelatedCache::default(),
         }
     }
 

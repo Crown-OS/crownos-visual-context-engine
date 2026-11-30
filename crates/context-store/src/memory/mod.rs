@@ -5,4 +5,5 @@ pub(crate) mod actions;
 pub(crate) mod predictor;
 pub(crate) mod preferences;
 pub(crate) mod procedures;
+pub(crate) mod retrieval;
 pub(crate) mod semantic;

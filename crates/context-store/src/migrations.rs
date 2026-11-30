@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::store::StoreError;
 
-const MIGRATIONS: &[&str] = &[V1, V2];
+const MIGRATIONS: &[&str] = &[V1, V2, V3];
 
 const V1: &str = r#"
 CREATE TABLE apps(
@@ -255,6 +255,18 @@ CREATE TABLE predictor(
 
 CREATE INDEX entities_kind_name ON entities(kind, name);
 CREATE INDEX mentions_entity ON mentions(entity_id);
+"#;
+
+/// The vector of each segment, as bits for the scan and as int8 for the rescore. A change of
+/// embedding space keeps old rows until the segments are embedded again.
+const V3: &str = r#"
+CREATE TABLE segment_vectors(
+    segment_id INTEGER PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE,
+    space TEXT NOT NULL,
+    bits BLOB NOT NULL,
+    int8 BLOB NOT NULL
+) STRICT;
+CREATE INDEX segments_doc_key ON segments(doc_key, t_end);
 "#;
 
 /// Brings `connection` to the current schema.

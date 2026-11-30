@@ -11,6 +11,7 @@ mod browser;
 mod capture;
 mod capture_output;
 mod consolidation;
+mod context_pack;
 mod key_names;
 mod local_sensitivity;
 mod logging;
@@ -20,6 +21,7 @@ mod pipeline_privacy_tests;
 mod prediction;
 mod resume;
 mod retention;
+mod retrieval;
 mod shared;
 mod sleep_guard;
 mod structured_text;
@@ -134,6 +136,7 @@ async fn main() -> Result<()> {
         None
     };
     // The capture pipeline sets the exposure hook before the bridge first connects.
+    let retrieval_inferd = inferd.clone();
     let capturing = if let Some(inferd) = inferd {
         let (missed_reading_sender, missed_readings) = std::sync::mpsc::channel();
         let service = capture::spawn(
@@ -189,6 +192,13 @@ async fn main() -> Result<()> {
         })
     };
     let questions = events.clone();
+    let (retrieval, retrieval_handle) = retrieval::Retrieval::spawn(
+        state_dir.clone(),
+        retrieval_inferd,
+        Arc::clone(&shared),
+        writer.handle(),
+    )
+    .context("starting the retrieval thread")?;
     let pipeline = pipeline::spawn(
         observations,
         policy,
@@ -196,7 +206,10 @@ async fn main() -> Result<()> {
         Arc::clone(&shared),
         events,
         link,
-        capturing,
+        pipeline::Services {
+            capturing,
+            retrieval: Some(retrieval_handle),
+        },
     )?;
     let consolidation = consolidation::Consolidation::spawn(
         state_dir.clone(),
@@ -252,6 +265,7 @@ async fn main() -> Result<()> {
     drop(handler);
     consolidation.stop();
     pipeline.stop();
+    retrieval.stop();
     drop(writer);
     Ok(())
 }

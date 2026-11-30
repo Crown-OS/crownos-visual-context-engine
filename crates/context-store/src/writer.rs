@@ -81,6 +81,12 @@ pub enum Write {
         reply: mpsc::Sender<Result<i64, String>>,
     },
     Procedures(Vec<ProcedureRow>),
+    SegmentVector {
+        segment: SegmentId,
+        space: String,
+        bits: Vec<u8>,
+        int8: Vec<u8>,
+    },
     Predictor {
         snapshot: Vec<u8>,
         t: Timestamp,
@@ -307,6 +313,12 @@ fn apply(
                 let outcome = memory::semantic::note(&transaction, &project, &text, t);
                 notes.push((reply, outcome));
             }
+            Write::SegmentVector {
+                segment,
+                space,
+                bits,
+                int8,
+            } => memory::retrieval::insert_vector(&transaction, segment, &space, &bits, &int8)?,
             Write::Procedures(procedures) => {
                 memory::procedures::upsert_procedures(&transaction, &procedures)?;
             }

@@ -7,7 +7,7 @@ use context_collect::BridgeHandle;
 use context_core::{CommandRun, Micros, Observation, ObservationKind, Timestamp};
 use context_protocol::context::{ContextChanged, PeerHandler, SegmentClosed};
 use context_protocol::{
-    CommandReport, CurrentContext, EpisodeId, EpisodeView, Explanation, ForgetReport,
+    CommandReport, ContextPack, CurrentContext, EpisodeId, EpisodeView, Explanation, ForgetReport,
     ForgetRequest, Granularity, MemoryAssertion, MemoryKind, MemoryRef, PredictedAction,
     Provenance, ResultKind, SearchHit, SearchQuery, SearchResults, SegmentView, SourceKind, Status,
     Timeline, TimelineQuery,
@@ -19,6 +19,7 @@ use crownos_ipc::{Caller, RemoteError, Server};
 use crate::access::{CallerScopes, Grants, redact_context};
 use crate::api_inlet::ApiInlet;
 use crate::browser::BrowserReports;
+use crate::context_pack::Snapshot;
 use crate::pipeline::Outgoing;
 use crate::shared::Shared;
 
@@ -537,6 +538,26 @@ impl PeerHandler for Api {
         Ok(shared
             .next_actions
             .predict(project.as_deref(), Timestamp::now(), count))
+    }
+
+    fn context_pack(
+        &mut self,
+        caller: Caller<'_>,
+        budget_tokens: u32,
+    ) -> Result<ContextPack, RemoteError> {
+        let scopes = self.authorize(caller, "context_pack", Some(Scope::Metadata))?;
+        let with_text = scopes.scopes.contains(Scope::Text);
+        let now = Timestamp::now();
+        let snapshot = {
+            let shared = self.shared()?;
+            let context = redact_context(&shared.engine.current_context(now), scopes.scopes)
+                .ok_or_else(|| RemoteError::new(RemoteError::UNAUTHORIZED, "no metadata scope"))?;
+            Snapshot::of(&shared, context, now)
+        };
+        let preference_key = preference_context(snapshot.project());
+        snapshot
+            .into_pack(&self.reader, &preference_key, with_text, budget_tokens, now)
+            .map_err(|error| store_error(&error))
     }
 
     fn report_command(&mut self, caller: Caller<'_>, report: CommandReport) {

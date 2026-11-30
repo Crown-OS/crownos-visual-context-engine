@@ -7,6 +7,7 @@ members = [
     "crates/context-collect",
     "crates/context-store",
     "crates/context-semantic",
+    "crates/context-vectors",
     "crates/context-engine",
     "crates/context-capture",
     "crates/context-infer",
@@ -36,6 +37,7 @@ context-core = { path = "crates/context-core" }
 context-protocol = { path = "crates/context-protocol" }
 context-policy = { path = "crates/context-policy" }
 context-semantic = { path = "crates/context-semantic" }
+context-vectors = { path = "crates/context-vectors" }
 context-collect = { path = "crates/context-collect" }
 context-store = { path = "crates/context-store" }
 context-engine = { path = "crates/context-engine" }

@@ -213,6 +213,54 @@ impl Store {
         crate::memory::predictor::load_predictor(&self.connection)
     }
 
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn vector_bits(&self, space: &str) -> Result<Vec<(i64, Vec<u8>)>, StoreError> {
+        crate::memory::retrieval::vector_bits(&self.connection, space)
+    }
+
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn vector_int8(&self, segment: i64, space: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        crate::memory::retrieval::vector_int8(&self.connection, segment, space)
+    }
+
+    /// The text a segment is embedded from.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn segment_document(&self, segment: SegmentId) -> Result<Option<String>, StoreError> {
+        crate::memory::retrieval::segment_document(&self.connection, segment)
+    }
+
+    /// The newest lines of a segment as `(source, text)`, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn latest_lines(
+        &self,
+        segment: SegmentId,
+        count: u32,
+    ) -> Result<Vec<(String, String)>, StoreError> {
+        crate::memory::retrieval::latest_lines(&self.connection, segment, count)
+    }
+
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn segments_of_document(
+        &self,
+        doc_key: &str,
+        excluded: SegmentId,
+        count: u32,
+    ) -> Result<Vec<i64>, StoreError> {
+        crate::memory::retrieval::segments_of_document(&self.connection, doc_key, excluded, count)
+    }
+
     /// The live facts about `subject`, most sure first.
     ///
     /// # Errors

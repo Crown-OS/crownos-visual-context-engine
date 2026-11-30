@@ -18,6 +18,8 @@ context-policy = { workspace = true }
 context-collect = { workspace = true }
 context-capture = { workspace = true }
 context-infer-client = { workspace = true }
+context-infer = { workspace = true }
+context-vectors = { workspace = true }
 context-store = { workspace = true }
 context-engine = { workspace = true }
 context-predict = { workspace = true }

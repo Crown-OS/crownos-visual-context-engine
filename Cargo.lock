@@ -734,6 +734,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "context-vectors"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "cookie"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -872,6 +879,7 @@ dependencies = [
  "context-core",
  "context-engine",
  "context-eval",
+ "context-infer",
  "context-infer-client",
  "context-policy",
  "context-predict",
@@ -879,6 +887,7 @@ dependencies = [
  "context-semantic",
  "context-shm",
  "context-store",
+ "context-vectors",
  "crownos-config",
  "crownos-ipc",
  "futures-util",

@@ -27,6 +27,7 @@ use crate::capture_output::CaptureOutput;
 use crate::key_names::KeyNames;
 use crate::prediction::stored_action;
 use crate::retention::Retention;
+use crate::retrieval::RetrievalHandle;
 use crate::shared::Shared;
 use crate::text_gate::may_read_window;
 
@@ -85,6 +86,13 @@ pub(crate) struct Capturing {
     pub(crate) missed_readings: Receiver<capture::MissedReading>,
 }
 
+/// The threads that the pipeline hands work to, when they run.
+#[derive(Default)]
+pub(crate) struct Services {
+    pub(crate) capturing: Option<Capturing>,
+    pub(crate) retrieval: Option<RetrievalHandle>,
+}
+
 pub(crate) fn spawn(
     observations: Receiver<Observation>,
     policy: Arc<Policy>,
@@ -92,8 +100,12 @@ pub(crate) fn spawn(
     shared: Arc<Mutex<Shared>>,
     events: UnboundedSender<Outgoing>,
     link: CompositorLink,
-    capturing: Option<Capturing>,
+    services: Services,
 ) -> Result<Pipeline> {
+    let Services {
+        capturing,
+        retrieval,
+    } = services;
     let stop = Arc::new(AtomicBool::new(false));
     let thread = std::thread::Builder::new()
         .name("context-pipeline".to_owned())
@@ -115,6 +127,7 @@ pub(crate) fn spawn(
                     capture_output: CaptureOutput::default(),
                     retention: Retention::default(),
                     agent_windows: AgentWindows::default(),
+                    retrieval,
                     key_names: KeyNames::default(),
                     follow_ups: VecDeque::new(),
                     actions_since_snapshot: 0,
@@ -144,6 +157,7 @@ struct Worker {
     capture_output: CaptureOutput,
     retention: Retention,
     agent_windows: AgentWindows,
+    retrieval: Option<RetrievalHandle>,
     key_names: KeyNames,
     actions_since_snapshot: u32,
     last_predictor_snapshot: Instant,
@@ -356,14 +370,21 @@ impl Worker {
 
     fn handle(&mut self, shared: &mut Shared, event: EngineEvent) {
         match event {
-            EngineEvent::Segment(
-                SegmentEvent::Opened(segment) | SegmentEvent::Extended(segment),
-            ) => {
+            EngineEvent::Segment(SegmentEvent::Opened(segment)) => {
+                if let Some(retrieval) = &self.retrieval {
+                    retrieval.relate(&segment);
+                }
+                let _ = self.writes.send(Write::Segment(Box::new(segment)));
+            }
+            EngineEvent::Segment(SegmentEvent::Extended(segment)) => {
                 let _ = self.writes.send(Write::Segment(Box::new(segment)));
             }
             EngineEvent::Segment(SegmentEvent::Closed(segment)) => {
                 let view = SegmentView::from(&segment);
                 let _ = self.writes.send(Write::Segment(Box::new(segment.clone())));
+                if let Some(retrieval) = &self.retrieval {
+                    retrieval.embed(segment.id);
+                }
                 let _ = self.writes.send(Write::Learn(Box::new(segment)));
                 let _ = self.events.send(Outgoing::Segment(view));
             }
@@ -762,6 +783,7 @@ mod tests {
             capture_output: CaptureOutput::default(),
             retention: Retention::default(),
             agent_windows: AgentWindows::default(),
+            retrieval: None,
             key_names: KeyNames::default(),
             follow_ups: VecDeque::new(),
             actions_since_snapshot: 0,
