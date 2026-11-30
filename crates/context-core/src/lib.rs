@@ -2,6 +2,7 @@
 //! ([`Observation`]), the windows those observations are about ([`WindowRecord`]), and what the
 //! engine makes of them ([`Segment`], [`Episode`]). Plain data, postcard-friendly, no I/O.
 
+mod action;
 mod ids;
 mod observation;
 mod segment;
@@ -9,6 +10,10 @@ mod time;
 mod util;
 mod window;
 
+pub use action::{
+    Action, ActionKind, ActionSymbol, AgentTaskState, FileEventKind, Label, ScreenStateKind,
+    SwitchVia, SymbolPair, TimedAction, Vocabulary,
+};
 pub use ids::{
     EntityId, EpisodeId, EventId, FactId, FrameId, MemoryKind, MemoryRef, ProjectId, SegmentId,
 };

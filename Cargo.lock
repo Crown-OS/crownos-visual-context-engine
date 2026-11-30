@@ -683,6 +683,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "context-predict"
+version = "0.1.0"
+dependencies = [
+ "context-core",
+ "postcard",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "context-protocol"
 version = "0.1.0"
 dependencies = [
