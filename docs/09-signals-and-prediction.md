@@ -490,6 +490,8 @@ Branch `signals-research` of this repo. Each milestone is one or more commits.
 | V6 Retrieval and pack | Done | `context_pack` with trust labels and a token budget, embedding of closed segments, related memories by RRF. Vectors are searched in Rust (`context-vectors`), not with sqlite-vec |
 | V7 Shared redaction | Done | `crownos-redact` and the vault matcher before storage |
 
+**Open: model files.** `models/registry.ron` still has placeholder paths and empty sha256 values until the model bake-off (08 Phase 0), and no package step fetches the models. Until that is done, OCR, captions and segment embeddings do not run on a real install: the engine uses accessibility text, key file names and keyword retrieval. crownos-computer-use waits for the same pp-ocrv6 files for its own OCR.
+
 Merge order (each library on `main` before what uses it):
 1. crownos-protocols `context-v3`, after the agent workspace branch merges, rebased on it.
 2. crownpositor `context-v3`.
