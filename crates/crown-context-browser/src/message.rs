@@ -242,6 +242,22 @@ mod tests {
         assert_eq!(title.len(), BrowserReport::MAX_TITLE_BYTES);
     }
 
+    /// Frames that Chromium sent from a login page with field values, page text and a secret
+    /// query string.
+    const CHROMIUM_FRAMES: &str = r#"{"kind":"signals","tab_id":1201313454,"og_type":"website","password_field":true,"video_playing":false}
+{"kind":"tab","url":"http://127.0.0.1:8765/login.html","title":"Sign in to Example","incognito":false,"tab_id":1201313454,"window_focused":true}
+{"kind":"field","tab_id":1201313454,"field":"text"}
+{"kind":"field","tab_id":1201313454,"field":"password"}
+{"kind":"field","tab_id":1201313454,"field":"one_time_code"}
+{"kind":"tab","url":"http://127.0.0.1:8765/crown-os/crownpositor/pull/12","title":"Fix flicker · Pull Request #12 · crown-os/crownpositor","incognito":false,"tab_id":1201313454,"window_focused":true}"#;
+
+    #[test]
+    fn frames_recorded_from_chromium_parse() {
+        for line in CHROMIUM_FRAMES.lines() {
+            assert!(parse(line).is_ok(), "{line}");
+        }
+    }
+
     #[test]
     fn a_tab_message_without_its_tab_is_refused() {
         assert!(matches!(
