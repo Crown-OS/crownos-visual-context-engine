@@ -9,6 +9,7 @@ mod api;
 mod capture;
 mod capture_output;
 mod engine_pause;
+mod key_names;
 mod local_sensitivity;
 mod logging;
 mod pipeline;

@@ -46,6 +46,63 @@ impl NodeFacts {
     }
 }
 
+/// The word a snapshot line puts before the name of a control, as agent-browser and computer
+/// use do: `button: Create new secret key`.
+const fn control_kind(role: Role) -> Option<&'static str> {
+    match role {
+        Role::Button => Some("button"),
+        Role::ToggleButton => Some("toggle"),
+        Role::CheckBox => Some("checkbox"),
+        Role::RadioButton => Some("radio"),
+        Role::MenuItem | Role::CheckMenuItem | Role::RadioMenuItem => Some("menu item"),
+        Role::ComboBox => Some("combo box"),
+        Role::SpinButton => Some("spin button"),
+        _ => None,
+    }
+}
+
+const fn is_form_field(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Entry | Role::Text | Role::SpinButton | Role::ComboBox
+    )
+}
+
+/// A control as one line: its kind, its name, and `[checked]` when it is on.
+fn control_line(node: &NodeFacts) -> Option<String> {
+    let kind = control_kind(node.role)?;
+    let name = node.name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let checked = if node.states.contains(State::Checked) {
+        " [checked]"
+    } else {
+        ""
+    };
+    Some(format!("{kind}: {name}{checked}"))
+}
+
+/// A form field as one line, with whether it holds text and whether it is required, never what
+/// it holds: `field: API key [empty, required]`. This is what shows a form left half filled.
+fn field_line(node: &NodeFacts, text: Option<&str>) -> Option<String> {
+    let name = node.name.trim();
+    if !is_form_field(node.role) || !node.states.contains(State::Editable) || name.is_empty() {
+        return None;
+    }
+    let filled = if text.is_some_and(|text| !text.trim().is_empty()) {
+        "filled"
+    } else {
+        "empty"
+    };
+    let required = if node.states.contains(State::Required) {
+        ", required"
+    } else {
+        ""
+    };
+    Some(format!("field: {name} [{filled}{required}]"))
+}
+
 const fn carries_text(role: Role) -> bool {
     matches!(
         role,
@@ -76,7 +133,8 @@ const fn carries_text(role: Role) -> bool {
 }
 
 /// The lines a window shows, in node order: each node's whole text, or its name when it has no
-/// text and is the kind of node whose name is on screen. Repeated lines count once.
+/// text and is the kind of node whose name is on screen. A control gives `kind: name`, and an
+/// editable field gives its name and state. Repeated lines count once.
 pub(crate) fn window_lines<'a>(
     nodes: impl IntoIterator<Item = (&'a NodeFacts, Option<&'a str>)>,
 ) -> Vec<String> {
@@ -84,6 +142,13 @@ pub(crate) fn window_lines<'a>(
     let mut lines = Vec::new();
     let mut budget = MAX_TEXT_BYTES;
     for (node, text) in nodes {
+        if let Some(line) = field_line(node, text).or_else(|| control_line(node))
+            && line.len() <= budget
+            && seen.insert(line.clone())
+        {
+            budget -= line.len();
+            lines.push(line);
+        }
         let content = match text.filter(|text| !text.trim().is_empty()) {
             Some(text) => text,
             None if node.shows_its_name() => node.name.as_str(),
@@ -130,7 +195,39 @@ mod tests {
             (&button, None),
             (&label, None),
         ]);
-        assert_eq!(lines, ["Read the  report", "second line", "Subject"]);
+        assert_eq!(
+            lines,
+            ["Read the  report", "second line", "Subject", "button: Send"]
+        );
+    }
+
+    #[test]
+    fn a_field_line_shows_the_state_and_not_the_text() {
+        let mut key = node(Role::Entry, "API key");
+        key.states =
+            StateSet::new(State::Showing | State::Visible | State::Editable | State::Required);
+        let mut name = node(Role::Entry, "Name");
+        name.states = StateSet::new(State::Showing | State::Visible | State::Editable);
+        let lines = window_lines([(&key, None), (&name, Some("Ada"))]);
+        assert_eq!(
+            lines,
+            [
+                "field: API key [empty, required]",
+                "field: Name [filled]",
+                "Ada"
+            ],
+            "the field line holds no text; the text on screen is a line of its own"
+        );
+    }
+
+    #[test]
+    fn a_checked_box_says_so() {
+        let mut remember = node(Role::CheckBox, "Remember me");
+        remember.states = StateSet::new(State::Showing | State::Visible | State::Checked);
+        assert_eq!(
+            window_lines([(&remember, None)]),
+            ["checkbox: Remember me [checked]"]
+        );
     }
 
     #[test]

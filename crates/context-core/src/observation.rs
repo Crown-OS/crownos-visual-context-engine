@@ -30,6 +30,8 @@ pub enum TextSource {
     Accessibility,
     Ocr,
     Vision,
+    /// The names of a key file on disk, never its values.
+    KeyFile,
 }
 
 /// What the user did in one interval, as counts and never as content.

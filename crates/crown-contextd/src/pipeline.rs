@@ -1,5 +1,6 @@
 //! The observation thread: policy, engine, store, and the events the API pushes.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,7 @@ use context_collect::CompositorLink;
 use context_collect::a11y::RecentReadings;
 use context_collect::apps::AppResolver;
 use context_core::{
-    Observation, ObservationKind, SessionState, Timestamp, WindowIdent, WindowRecord,
+    Observation, ObservationKind, SessionState, TextSource, Timestamp, WindowIdent, WindowRecord,
 };
 use context_engine::{EngineEvent, SegmentEvent};
 use context_policy::{Policy, clean_secret_lines, find_secrets, redact_secrets};
@@ -23,6 +24,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::agent_windows::{Actor, AgentWindows, kept_for_agent};
 use crate::capture;
 use crate::capture_output::CaptureOutput;
+use crate::key_names::KeyNames;
 use crate::retention::Retention;
 use crate::shared::Shared;
 use crate::text_gate::may_read_window;
@@ -111,6 +113,8 @@ pub(crate) fn spawn(
                     capture_output: CaptureOutput::default(),
                     retention: Retention::default(),
                     agent_windows: AgentWindows::default(),
+                    key_names: KeyNames::default(),
+                    follow_ups: VecDeque::new(),
                 };
                 worker.run(&observations, &stop);
             }
@@ -136,13 +140,21 @@ struct Worker {
     capture_output: CaptureOutput,
     retention: Retention,
     agent_windows: AgentWindows,
+    key_names: KeyNames,
+    /// Observations the pipeline makes itself while it handles one, handled after it.
+    follow_ups: VecDeque<Observation>,
 }
 
 impl Worker {
     fn run(&mut self, observations: &Receiver<Observation>, stop: &AtomicBool) {
         while !stop.load(Ordering::Relaxed) {
             match observations.recv_timeout(self.wait_for_next()) {
-                Ok(observation) => self.observe(observation),
+                Ok(observation) => {
+                    self.observe(observation);
+                    while let Some(follow_up) = self.follow_ups.pop_front() {
+                        self.observe(follow_up);
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => self.idle(),
                 Err(RecvTimeoutError::Disconnected) => break,
             }
@@ -222,6 +234,7 @@ impl Worker {
         for event in shared.engine.ingest(&observation) {
             self.handle(event);
         }
+        self.read_key_names(&shared, &observation);
         if let ObservationKind::WindowClosed(window) = &observation.kind {
             self.capture_output.forget_window(window);
         }
@@ -237,6 +250,34 @@ impl Worker {
             }
             self.last_snapshot = Instant::now();
         }
+    }
+
+    /// Reads the names of the key file that the focused window shows, as a follow-up text.
+    fn read_key_names(&mut self, shared: &Shared, observation: &Observation) {
+        let window = match &observation.kind {
+            ObservationKind::Focus(Some(window)) => window,
+            ObservationKind::WindowChanged(record) => &record.ident,
+            _ => return,
+        };
+        if shared.engine.working_memory().focus.as_ref() != Some(window) {
+            return;
+        }
+        let Some(lines) = shared
+            .engine
+            .window(window)
+            .and_then(|record| self.key_names.read_for(record))
+        else {
+            return;
+        };
+        self.follow_ups.push_back(Observation::new(
+            observation.t,
+            ObservationKind::Text {
+                window: window.clone(),
+                source: TextSource::KeyFile,
+                url: None,
+                lines,
+            },
+        ));
     }
 
     /// Keeps the window events of an agent's window, and closes the user's segment of a window
@@ -581,7 +622,7 @@ mod tests {
         assert_eq!(record.title, "export GITHUB_TOKEN=<secret> - kitty");
     }
 
-    use context_core::{TextSource, WindowIdent};
+    use context_core::WindowIdent;
     use context_policy::VisualContext;
     use context_store::{Store, Writer};
 
@@ -670,6 +711,8 @@ mod tests {
             capture_output: CaptureOutput::default(),
             retention: Retention::default(),
             agent_windows: AgentWindows::default(),
+            key_names: KeyNames::default(),
+            follow_ups: VecDeque::new(),
         }
     }
 
@@ -725,28 +768,8 @@ mod tests {
         let state_dir =
             std::env::temp_dir().join(format!("crown-contextd-pipeline-{}", std::process::id()));
         let writer = Writer::spawn(Store::open_dir(&state_dir).unwrap()).unwrap();
-        let section = VisualContext {
-            enabled: true,
-            ..VisualContext::default()
-        };
         let shared = Arc::new(Mutex::new(Shared::new(true)));
-        let (events, _outbox) = tokio::sync::mpsc::unbounded_channel();
-        let mut worker = Worker {
-            policy: Arc::new(Policy::from_section(&section).unwrap()),
-            writes: writer.handle(),
-            shared: Arc::clone(&shared),
-            events,
-            link: CompositorLink::default(),
-            apps: AppResolver::default(),
-            last_context: None,
-            pending_context: None,
-            last_snapshot: Instant::now(),
-            capturing: None,
-            scheduler: CaptureScheduler::default(),
-            capture_output: CaptureOutput::default(),
-            retention: Retention::default(),
-            agent_windows: AgentWindows::default(),
-        };
+        let mut worker = worker_with(&shared, &writer);
         worker.observe(Observation::new(
             Timestamp::now(),
             ObservationKind::WindowOpened(WindowRecord {

@@ -443,6 +443,7 @@ const fn source_name(source: TextSource) -> &'static str {
         TextSource::Accessibility => "a11y",
         TextSource::Ocr => "ocr",
         TextSource::Vision => "vlm",
+        TextSource::KeyFile => "key_file",
     }
 }
 

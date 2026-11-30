@@ -137,6 +137,9 @@ pub fn derive_doc_key(window: &WindowRecord, url: Option<&str>, home: Option<&st
             .unwrap_or(directory);
         return DocKey::Directory(root);
     }
+    if let Some(file) = crate::editor_file::editor_file(window, home) {
+        return DocKey::File(file.to_string_lossy().into_owned());
+    }
     DocKey::Title(normalize_title(&window.title))
 }
 
