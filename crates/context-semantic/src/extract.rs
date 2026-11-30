@@ -7,9 +7,10 @@ use regex::Regex;
 use crate::entity::{EntityKind, EntityName};
 use crate::fact::{Fact, FactObject, Predicate};
 
-/// What the policy leaves of an assignment in a key file: `NAME=<secret>` or `NAME=`.
+/// What the policy leaves of an assignment in a key file: `NAME=<secret>`, `NAME=<empty>` or
+/// `NAME=`.
 static KEY_NAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?P<name>[A-Za-z_][A-Za-z0-9_.\-]*)=(?P<value><secret>)?$")
+    Regex::new(r"^(?P<name>[A-Za-z_][A-Za-z0-9_.\-]*)=(?:(?P<value><secret>)|<empty>)?$")
         .unwrap_or_else(|_| unreachable_pattern())
 });
 
@@ -181,7 +182,7 @@ mod tests {
             ),
             [
                 (TextSource::KeyFile, "OPENAI_API_KEY=<secret>"),
-                (TextSource::KeyFile, "NVIDIA_NIM_API_KEY="),
+                (TextSource::KeyFile, "NVIDIA_NIM_API_KEY=<empty>"),
             ],
         );
         let states: Vec<(&str, Option<&str>)> = learned

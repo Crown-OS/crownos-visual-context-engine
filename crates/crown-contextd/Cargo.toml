@@ -20,6 +20,7 @@ context-capture = { workspace = true }
 context-infer-client = { workspace = true }
 context-infer = { workspace = true }
 context-vectors = { workspace = true }
+crownos-redact = { workspace = true }
 context-store = { workspace = true }
 context-engine = { workspace = true }
 context-predict = { workspace = true }

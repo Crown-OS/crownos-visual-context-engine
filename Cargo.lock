@@ -677,6 +677,7 @@ version = "0.1.0"
 dependencies = [
  "context-core",
  "crownos-config",
+ "crownos-redact",
  "regex",
  "serde",
  "thiserror",
@@ -890,6 +891,7 @@ dependencies = [
  "context-vectors",
  "crownos-config",
  "crownos-ipc",
+ "crownos-redact",
  "futures-util",
  "proptest",
  "rusqlite",
@@ -936,6 +938,17 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-scanner",
+]
+
+[[package]]
+name = "crownos-redact"
+version = "0.1.0"
+dependencies = [
+ "crownos-ipc",
+ "regex",
+ "secrets-core",
+ "secrets-protocol",
+ "thiserror",
 ]
 
 [[package]]
@@ -1136,7 +1149,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2431,7 +2444,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2513,6 +2526,39 @@ dependencies = [
  "quote",
  "serde_derive_internals",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "secrecy"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e891af845473308773346dc847b2c23ee78fe442e0472ac50e22a18a93d3ae5a"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
+name = "secrets-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "regex",
+ "serde",
+ "thiserror",
+ "zeroize",
+]
+
+[[package]]
+name = "secrets-protocol"
+version = "0.1.0"
+dependencies = [
+ "crownos-ipc",
+ "rustix",
+ "secrecy",
+ "secrets-core",
+ "serde",
+ "thiserror",
+ "zeroize",
 ]
 
 [[package]]
@@ -2734,7 +2780,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3269,7 +3315,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

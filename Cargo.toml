@@ -52,6 +52,7 @@ context-infer-client = { path = "crates/context-infer-client" }
 crownos-ipc = { path = "../crownos-ipc" }
 crownos-config = { path = "../crownos-config", default-features = false }
 crownos-protocols = { path = "../crownos-protocols", features = ["client"] }
+crownos-redact = { path = "../crownos-secrets-manager/crates/redact" }
 
 anyhow = "1.0.100"
 thiserror = "2.0.18"

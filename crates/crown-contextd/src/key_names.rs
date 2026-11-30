@@ -111,7 +111,7 @@ mod tests {
             [
                 "NVIDIA_NIM_API_KEY=<secret>",
                 "OPENAI_API_KEY=<secret>",
-                "ANTHROPIC_API_KEY=",
+                "ANTHROPIC_API_KEY=<empty>",
                 "DB_PASSWORD=<secret>",
             ]
         );

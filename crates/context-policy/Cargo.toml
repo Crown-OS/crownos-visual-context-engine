@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 context-core = { workspace = true }
 crownos-config = { workspace = true }
+crownos-redact = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }

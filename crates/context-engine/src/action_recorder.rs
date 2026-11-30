@@ -85,7 +85,7 @@ impl ActionRecorder {
                 source: TextSource::KeyFile,
                 lines,
                 ..
-            } if lines.iter().any(|line| line.ends_with('=')) => action(Action::ScreenState {
+            } if lines.iter().any(|line| is_empty_key(line)) => action(Action::ScreenState {
                 kind: ScreenStateKind::EnvMissingKeys,
             }),
             _ => Vec::new(),
@@ -109,6 +109,11 @@ impl ActionRecorder {
         };
         Some(TimedAction::new(action, segment.range.start))
     }
+}
+
+/// A key file line with no value, as the policy writes it.
+fn is_empty_key(line: &str) -> bool {
+    line.ends_with('=') || line.ends_with("=<empty>")
 }
 
 /// The action of an interaction of the user. A clipboard copy comes as the selection event

@@ -30,6 +30,7 @@ use crate::retention::Retention;
 use crate::retrieval::RetrievalHandle;
 use crate::shared::Shared;
 use crate::text_gate::may_read_window;
+use crate::vault_redaction::VaultRedaction;
 
 /// `ContextChanged` goes out at most this often.
 const CONTEXT_INTERVAL: Duration = Duration::from_millis(250);
@@ -129,6 +130,7 @@ pub(crate) fn spawn(
                     agent_windows: AgentWindows::default(),
                     retrieval,
                     key_names: KeyNames::default(),
+                    vault: VaultRedaction::default(),
                     follow_ups: VecDeque::new(),
                     actions_since_snapshot: 0,
                     last_predictor_snapshot: Instant::now(),
@@ -159,6 +161,7 @@ struct Worker {
     agent_windows: AgentWindows,
     retrieval: Option<RetrievalHandle>,
     key_names: KeyNames,
+    vault: VaultRedaction,
     actions_since_snapshot: u32,
     last_predictor_snapshot: Instant,
     /// Observations the pipeline makes itself while it handles one, handled after it.
@@ -189,7 +192,7 @@ impl Worker {
     }
 
     fn observe(&mut self, observation: Observation) {
-        let observation = without_secrets_in_title(observation);
+        let observation = self.without_vault_values(without_secrets_in_title(observation));
         let secret_window = window_with_secret(&observation).cloned();
         let shared = Arc::clone(&self.shared);
         let Ok(mut shared) = shared.lock() else {
@@ -275,6 +278,21 @@ impl Worker {
         {
             self.save_predictor(&shared);
         }
+    }
+
+    /// Values that the vault knows, replaced in text and titles before anything else sees them.
+    fn without_vault_values(&mut self, mut observation: Observation) -> Observation {
+        match &mut observation.kind {
+            ObservationKind::Text { lines, .. } => self.vault.redact(lines),
+            ObservationKind::WindowOpened(record) | ObservationKind::WindowChanged(record) => {
+                let mut title = [std::mem::take(&mut record.title)];
+                self.vault.redact(&mut title);
+                let [title] = title;
+                record.title = title;
+            }
+            _ => {}
+        }
+        observation
     }
 
     /// Reads the names of the key file that the focused window shows, as a follow-up text.
@@ -785,6 +803,7 @@ mod tests {
             agent_windows: AgentWindows::default(),
             retrieval: None,
             key_names: KeyNames::default(),
+            vault: VaultRedaction::default(),
             follow_ups: VecDeque::new(),
             actions_since_snapshot: 0,
             last_predictor_snapshot: Instant::now(),

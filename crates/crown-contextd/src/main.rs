@@ -27,6 +27,7 @@ mod sleep_guard;
 mod structured_text;
 mod text_gate;
 mod util;
+mod vault_redaction;
 
 use std::cell::RefCell;
 use std::path::PathBuf;

@@ -4,10 +4,18 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{
-    SECRET_NAME, SECRET_PLACEHOLDER, compile, is_secret_document, redact_secrets, secret_names,
-};
+use super::{SECRET_PLACEHOLDER, is_secret_document, redact_secrets, secret_names};
 
+/// The words that make a name a secret name when they are a whole segment of it:
+/// `DB_PASSWORD`, `db.password` and `apiKey` are secret names, `KEYBOARD` and `PASSPORT` are
+/// not.
+const SECRET_NAME: &str = r"(?:[A-Za-z0-9]+[_.\-])*(?:api[_\-]?key|key|token|secret|password|passwd|pass|pwd|credentials?)(?:[_.\-][A-Za-z0-9]+)*";
+
+/// Compiles a pattern that is a constant of this module. A pattern that does not compile
+/// matches nothing, and the tests of this module catch it.
+fn compile(pattern: &str) -> Regex {
+    Regex::new(pattern).unwrap_or_else(|_| Regex::new("$^").unwrap_or_else(|_| unreachable!()))
+}
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     compile(
         r#"^(?P<head>[ \t]*(?:export[ \t]+)?['"]?(?P<name>[A-Za-z_][A-Za-z0-9_.\-]*)['"]?[ \t]*[:=][ \t]*)(?P<value>.*?)[ \t]*$"#,
@@ -87,7 +95,7 @@ mod tests {
         ]);
         assert_eq!(
             clean_secret_lines(&lines, ".env - app - Visual Studio Code"),
-            vec!["OPENAI_API_KEY=<secret>", "EMPTY_TOKEN="]
+            vec!["OPENAI_API_KEY=<secret>", "EMPTY_TOKEN=<empty>"]
         );
     }
 
