@@ -559,14 +559,21 @@ impl PeerHandler for Api {
             .map_err(|error| store_error(&error))
     }
 
-    fn report_command(&mut self, caller: Caller<'_>, report: CommandReport) {
+    fn report_command(
+        &mut self,
+        caller: Caller<'_>,
+        report: CommandReport,
+    ) -> Result<(), RemoteError> {
         if !is_shell_hook(&self.grants, caller) {
             self.audit(
                 &self.grants.of(caller).actor(),
                 "refused",
                 "report_command: not the shell hook".to_owned(),
             );
-            return;
+            return Err(RemoteError::new(
+                RemoteError::UNAUTHORIZED,
+                "only the shell hook may report commands",
+            ));
         }
         if let Some(run) = command_run(report) {
             self.inlet.observe(Observation::new(
@@ -574,6 +581,7 @@ impl PeerHandler for Api {
                 ObservationKind::Command(run),
             ));
         }
+        Ok(())
     }
 }
 
