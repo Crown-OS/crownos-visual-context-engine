@@ -259,7 +259,9 @@ impl FrameAnalyzer {
         };
         if contains_secret(&outcome) {
             self.line_caches.forget_window(window);
-            outcome.text = outcome.text.as_ref().and_then(keep_secret_names);
+            let kept = (outcome.text.as_ref())
+                .and_then(|text| keep_without_secrets(text, &outcome.target.title));
+            outcome.text = kept;
             outcome.description = None;
             outcome.secret_found = true;
         }
@@ -307,7 +309,9 @@ impl FrameAnalyzer {
         };
         outcome.reading_missed = outcome.text.is_none() && !outcome.cancelled;
         if contains_secret(&outcome) {
-            outcome.text = outcome.text.as_ref().and_then(keep_secret_names);
+            let kept = (outcome.text.as_ref())
+                .and_then(|text| keep_without_secrets(text, &outcome.target.title));
+            outcome.text = kept;
             outcome.secret_found = true;
         }
         outcome
@@ -360,9 +364,9 @@ fn copy_region(frame: &CapturedFrame, bounds: Rect) -> Option<RegionCopy> {
         .ok()
 }
 
-/// What may stay of text that showed a secret: the names of its assignments, never a value.
-fn keep_secret_names(text: &StructuredLines) -> Option<StructuredLines> {
-    let lines = context_policy::secret_names(text.lines.iter().map(String::as_str));
+/// What may stay of text that showed a secret, by [`context_policy::clean_secret_lines`].
+fn keep_without_secrets(text: &StructuredLines, title: &str) -> Option<StructuredLines> {
+    let lines = context_policy::clean_secret_lines(&text.lines, title);
     (!lines.is_empty()).then_some(StructuredLines {
         source: text.source,
         lines,

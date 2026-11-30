@@ -10,6 +10,6 @@ mod util;
 pub use crownos_config::schema::VisualContext;
 pub use gate::{Policy, PolicyError, Reason, Verdict};
 pub use secrets::{
-    SECRET_PLACEHOLDER, SecretKind, SecretMatch, find_secrets, is_secret_document, redact_secrets,
-    secret_names,
+    SECRET_PLACEHOLDER, SecretKind, SecretMatch, clean_secret_lines, find_secrets,
+    is_secret_document, redact_secrets, secret_names,
 };

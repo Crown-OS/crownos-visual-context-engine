@@ -15,7 +15,7 @@ use context_core::{
     Observation, ObservationKind, SessionState, Timestamp, WindowIdent, WindowRecord,
 };
 use context_engine::{EngineEvent, SegmentEvent};
-use context_policy::{Policy, find_secrets, redact_secrets, secret_names};
+use context_policy::{Policy, clean_secret_lines, find_secrets, redact_secrets};
 use context_protocol::{CurrentContext, SegmentView};
 use context_store::{Write, WriteHandle};
 use tokio::sync::mpsc::UnboundedSender;
@@ -165,11 +165,16 @@ impl Worker {
             None => observation,
             Some(window) => {
                 self.hold_secret_window(&mut shared, &window);
-                let Some(names) = keep_secret_names(observation) else {
+                let title = shared
+                    .engine
+                    .window(&window)
+                    .map(|record| record.title.clone())
+                    .unwrap_or_default();
+                let Some(cleaned) = keep_without_secrets(observation, &title) else {
                     shared.observations_dropped += 1;
                     return;
                 };
-                names
+                cleaned
             }
         };
         if shared.paused && !matches!(observation.kind, ObservationKind::Paused { .. }) {
@@ -466,35 +471,34 @@ fn window_with_secret(observation: &Observation) -> Option<&WindowIdent> {
     }
 }
 
-/// What may stay of an observation that showed a secret: of text, the names of its assignments
-/// and no URL; of anything else, nothing.
-fn keep_secret_names(observation: Observation) -> Option<Observation> {
+/// What may stay of an observation that showed a secret: of text, the lines with each value
+/// replaced, or only the names of its assignments in a window of a secret file, and the URL
+/// without its secret; of anything else, nothing.
+fn keep_without_secrets(observation: Observation, title: &str) -> Option<Observation> {
     let Observation { t, kind } = observation;
     let ObservationKind::Text {
         window,
         source,
         lines,
-        ..
+        url,
     } = kind
     else {
         return None;
     };
-    let lines = secret_names(lines.iter().map(String::as_str));
+    let lines = clean_secret_lines(&lines, title);
     (!lines.is_empty()).then(|| {
         Observation::new(
             t,
             ObservationKind::Text {
                 window,
                 source,
-                url: None,
+                url: url.map(|url| redact_secrets(&url).into_owned()),
                 lines,
             },
         )
     })
 }
 
-/// Whether text holds a secret, in its lines or its URL. The lines are joined, so a key that
-/// spans two lines is still found.
 fn shows_secret(lines: &[String], url: Option<&str>) -> bool {
     !find_secrets(&lines.join("\n")).is_empty()
         || url.is_some_and(|url| !find_secrets(url).is_empty())
@@ -558,14 +562,33 @@ mod tests {
     }
 
     #[test]
-    fn secret_text_keeps_the_names_and_drops_values_prose_and_url() {
-        let kept = keep_secret_names(text(&[AWS_KEY, "plain notes"], Some(JWT_URL))).unwrap();
+    fn secret_text_keeps_its_lines_without_the_values() {
+        let kept = keep_without_secrets(
+            text(&[AWS_KEY, "plain notes"], Some(JWT_URL)),
+            "notes - Kate",
+        )
+        .unwrap();
         let ObservationKind::Text { lines, url, .. } = kept.kind else {
             panic!("text stays text");
         };
-        assert_eq!(lines, vec!["AWS_ACCESS_KEY_ID=<secret>".to_owned()]);
-        assert_eq!(url, None);
-        assert!(keep_secret_names(text(&["plain notes"], Some(JWT_URL))).is_none());
+        assert_eq!(
+            lines,
+            vec!["export AWS_ACCESS_KEY_ID=<secret>", "plain notes"]
+        );
+        assert!(url.is_some_and(|url| find_secrets(&url).is_empty()));
+    }
+
+    #[test]
+    fn a_secret_file_keeps_only_the_names() {
+        let kept = keep_without_secrets(
+            text(&[AWS_KEY, "plain notes"], Some(JWT_URL)),
+            ".env - app - Visual Studio Code",
+        )
+        .unwrap();
+        let ObservationKind::Text { lines, .. } = kept.kind else {
+            panic!("text stays text");
+        };
+        assert_eq!(lines, vec!["AWS_ACCESS_KEY_ID=<secret>"]);
     }
 
     #[test]
@@ -585,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn admitted_text_with_a_secret_keeps_only_names() {
+    fn admitted_text_with_a_secret_keeps_its_lines_without_values() {
         let state_dir =
             std::env::temp_dir().join(format!("crown-contextd-pipeline-{}", std::process::id()));
         let writer = Writer::spawn(Store::open_dir(&state_dir).unwrap()).unwrap();
@@ -625,7 +648,7 @@ mod tests {
         worker.observe(text(&[AWS_KEY], None));
         assert_eq!(dropped(), 0, "the name of the key stays");
         worker.observe(text(&["plain notes"], Some(JWT_URL)));
-        assert_eq!(dropped(), 1, "no name, so nothing stays");
+        assert_eq!(dropped(), 0, "the line stays and the URL loses its token");
         drop(worker);
         drop(writer);
         let _ = std::fs::remove_dir_all(state_dir);

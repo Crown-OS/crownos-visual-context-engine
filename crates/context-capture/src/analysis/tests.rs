@@ -150,7 +150,7 @@ fn a_scrolled_line_comes_from_the_line_cache() {
 }
 
 #[test]
-fn a_secret_keeps_only_names_and_empties_the_line_cache() {
+fn a_secret_value_goes_and_the_line_cache_empties() {
     let models = FakeModels::reading(AWS_KEY_LINE);
     let mut analyzer = analyzer(&models);
     let cancel = AtomicBool::new(false);
@@ -159,14 +159,14 @@ fn a_secret_keeps_only_names_and_empties_the_line_cache() {
     assert!(outcome.secret_found);
     assert_eq!(
         outcome.text.as_ref().map(|text| text.lines.clone()),
-        Some(vec!["AWS_ACCESS_KEY_ID=<secret>".to_owned()])
+        Some(vec!["export AWS_ACCESS_KEY_ID=<secret>".to_owned()])
     );
     assert!(outcome.description.is_none());
     let observations = outcome.observations();
     assert_eq!(observations.len(), 2);
     assert!(matches!(
         &observations[0].kind,
-        ObservationKind::Text { lines, .. } if lines == &["AWS_ACCESS_KEY_ID=<secret>"]
+        ObservationKind::Text { lines, .. } if lines == &["export AWS_ACCESS_KEY_ID=<secret>"]
     ));
     assert!(matches!(
         &observations[1].kind,

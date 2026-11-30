@@ -1,5 +1,6 @@
 //! Things that must never become a memory even when they are on screen.
 
+mod cleaning;
 mod documents;
 mod names;
 mod redaction;
@@ -10,6 +11,7 @@ use regex::Regex;
 
 use crate::util::luhn;
 
+pub use cleaning::clean_secret_lines;
 pub use documents::is_secret_document;
 pub use names::secret_names;
 pub use redaction::{SECRET_PLACEHOLDER, redact_secrets};
@@ -103,6 +105,10 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
         token(r"\bxox[abposr]-[A-Za-z0-9\-]{10,}"),
         token(r"\bAIza[0-9A-Za-z_\-]{35}"),
         token(r"\bglpat-[A-Za-z0-9_\-]{20,}"),
+        token(r"\b(?:sk|rk)_live_[A-Za-z0-9]{20,}"),
+        token(
+            r"(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^\s:/@]+:(?P<value>[^\s@/<]+)@",
+        ),
         detector(
             SecretKind::PaymentCard,
             r"\b(?:\d[ -]?){13,19}\b",
