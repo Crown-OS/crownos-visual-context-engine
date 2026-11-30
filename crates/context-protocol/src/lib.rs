@@ -5,11 +5,13 @@
 mod browser;
 mod command_types;
 mod inference_types;
+mod prediction_types;
 mod types;
 
 pub use browser::*;
 pub use command_types::CommandReport;
 pub use inference_types::*;
+pub use prediction_types::PredictedAction;
 pub use types::*;
 
 pub const SERVICE: &str = "crownos-visual-context";
@@ -41,6 +43,9 @@ crownos_ipc::protocol! {
         /// A shell command finished. Only the shell hook, `crown-context shell-hook`, may
         /// send it.
         notify report_command(report: CommandReport);
+        /// The `count` most likely next actions of the user, most likely first. It needs the
+        /// Metadata scope.
+        fn predict_next(count: u32) -> Vec<PredictedAction>;
         /// What the browser extension saw in the focused tab. Only `crown-context-browser` may send it.
         fn report_browser(report: BrowserReport);
 

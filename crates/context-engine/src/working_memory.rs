@@ -2,11 +2,13 @@
 
 use std::collections::VecDeque;
 
-use context_core::{AppRef, Episode, Segment, Timestamp, WindowIdent};
+use context_core::{AppRef, Episode, Micros, Segment, TimedAction, Timestamp, WindowIdent};
 use context_protocol::{ActivityView, CurrentContext, EpisodeGuess, FocusView};
 use serde::{Deserialize, Serialize};
 
 const RECENT_DOCUMENTS: usize = 64;
+/// How far back the action ring of working memory reaches.
+const RECENT_ACTIONS_SPAN: Micros = Micros::from_secs(15 * 60);
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct WorkingMemory {
@@ -17,6 +19,10 @@ pub struct WorkingMemory {
     pub episode: Option<Episode>,
     recent_documents: VecDeque<String>,
     pub open_documents: u32,
+    /// The actions of the last 15 minutes. They are in the store too, so a snapshot leaves
+    /// them out.
+    #[serde(skip)]
+    recent_actions: VecDeque<TimedAction>,
 }
 
 impl WorkingMemory {
@@ -31,6 +37,23 @@ impl WorkingMemory {
         self.recent_documents.retain(|known| known != doc_key);
         self.recent_documents.push_front(doc_key.to_owned());
         self.recent_documents.truncate(RECENT_DOCUMENTS);
+    }
+
+    pub fn note_action(&mut self, action: TimedAction) {
+        let oldest_kept = action.at().0.saturating_sub(RECENT_ACTIONS_SPAN.0);
+        while self
+            .recent_actions
+            .front()
+            .is_some_and(|front| front.at().0 < oldest_kept)
+        {
+            self.recent_actions.pop_front();
+        }
+        self.recent_actions.push_back(action);
+    }
+
+    /// The actions of the last 15 minutes, oldest first.
+    pub fn recent_actions(&self) -> impl DoubleEndedIterator<Item = &TimedAction> {
+        self.recent_actions.iter()
     }
 
     pub fn recent_documents(&self) -> impl Iterator<Item = &str> {

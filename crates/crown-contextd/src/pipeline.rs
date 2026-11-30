@@ -18,13 +18,14 @@ use context_core::{
 use context_engine::{EngineEvent, SegmentEvent};
 use context_policy::{Policy, clean_secret_lines, find_secrets, redact_secrets};
 use context_protocol::{CurrentContext, SegmentView};
-use context_store::{Write, WriteHandle};
+use context_store::{ActionRow, Write, WriteHandle};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent_windows::{Actor, AgentWindows, kept_for_agent};
 use crate::capture;
 use crate::capture_output::CaptureOutput;
 use crate::key_names::KeyNames;
+use crate::prediction::stored_action;
 use crate::retention::Retention;
 use crate::shared::Shared;
 use crate::text_gate::may_read_window;
@@ -32,6 +33,7 @@ use crate::text_gate::may_read_window;
 /// `ContextChanged` goes out at most this often.
 const CONTEXT_INTERVAL: Duration = Duration::from_millis(250);
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(60);
+const PREDICTOR_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const IDLE_TICK: Duration = Duration::from_secs(5);
 /// How long a stop waits for the pipeline thread.
 const STOP_WAIT: Duration = Duration::from_secs(5);
@@ -115,6 +117,8 @@ pub(crate) fn spawn(
                     agent_windows: AgentWindows::default(),
                     key_names: KeyNames::default(),
                     follow_ups: VecDeque::new(),
+                    actions_since_snapshot: 0,
+                    last_predictor_snapshot: Instant::now(),
                 };
                 worker.run(&observations, &stop);
             }
@@ -141,6 +145,8 @@ struct Worker {
     retention: Retention,
     agent_windows: AgentWindows,
     key_names: KeyNames,
+    actions_since_snapshot: u32,
+    last_predictor_snapshot: Instant,
     /// Observations the pipeline makes itself while it handles one, handled after it.
     follow_ups: VecDeque<Observation>,
 }
@@ -232,7 +238,7 @@ impl Worker {
             });
         }
         for event in shared.engine.ingest(&observation) {
-            self.handle(event);
+            self.handle(&mut shared, event);
         }
         self.read_key_names(&shared, &observation);
         if let ObservationKind::WindowClosed(window) = &observation.kind {
@@ -249,6 +255,11 @@ impl Worker {
                 });
             }
             self.last_snapshot = Instant::now();
+        }
+        if self.actions_since_snapshot > 0
+            && self.last_predictor_snapshot.elapsed() >= PREDICTOR_SNAPSHOT_INTERVAL
+        {
+            self.save_predictor(&shared);
         }
     }
 
@@ -309,7 +320,7 @@ impl Worker {
             let handed_to_agent =
                 Observation::new(observation.t, ObservationKind::WindowClosed(window.clone()));
             for event in shared.engine.ingest(&handed_to_agent) {
-                self.handle(event);
+                self.handle(shared, event);
             }
             self.capture_output.forget_window(window);
         }
@@ -343,7 +354,7 @@ impl Worker {
         }
     }
 
-    fn handle(&mut self, event: EngineEvent) {
+    fn handle(&mut self, shared: &mut Shared, event: EngineEvent) {
         match event {
             EngineEvent::Segment(
                 SegmentEvent::Opened(segment) | SegmentEvent::Extended(segment),
@@ -370,6 +381,24 @@ impl Worker {
                 }
             }
             EngineEvent::ContextChanged(context) => self.pending_context = Some(context),
+            EngineEvent::Action(action) => {
+                let working = shared.engine.working_memory();
+                let project = working
+                    .segment
+                    .as_ref()
+                    .and_then(|segment| segment.cwd.clone());
+                let app_key = working.focus_app.as_ref().map(|app| app.app_key.clone());
+                let _ = self.writes.send(Write::Action {
+                    row: ActionRow {
+                        t: action.at(),
+                        action: stored_action(action.action()),
+                        project: project.clone(),
+                    },
+                    app_key,
+                });
+                shared.next_actions.learn(&action, project.as_deref());
+                self.actions_since_snapshot += 1;
+            }
         }
     }
 
@@ -501,7 +530,7 @@ impl Worker {
         );
         if shared.engine.is_observing() {
             for event in shared.engine.ingest(&tick) {
-                self.handle(event);
+                self.handle(&mut shared, event);
             }
         }
         self.write_capture_output(&shared);
@@ -519,15 +548,36 @@ impl Worker {
         }
     }
 
-    fn snapshot(&self) {
-        if let Ok(shared) = self.shared.lock()
-            && let Ok(snapshot) = shared.engine.working_memory().snapshot()
-        {
+    fn snapshot(&mut self) {
+        let shared = Arc::clone(&self.shared);
+        let Ok(shared) = shared.lock() else {
+            return;
+        };
+        if let Ok(snapshot) = shared.engine.working_memory().snapshot() {
             let _ = self.writes.send(Write::WorkingMemory {
                 snapshot,
                 t: Timestamp::now(),
             });
         }
+        if self.actions_since_snapshot > 0 {
+            self.save_predictor(&shared);
+        }
+    }
+
+    /// The predictor's snapshot is a few megabytes when full, so it is saved at most every
+    /// few minutes, and only when it learned something.
+    fn save_predictor(&mut self, shared: &Shared) {
+        match shared.next_actions.predictor().snapshot() {
+            Ok(snapshot) => {
+                let _ = self.writes.send(Write::Predictor {
+                    snapshot,
+                    t: Timestamp::now(),
+                });
+            }
+            Err(error) => tracing::warn!(%error, "the predictor was not saved"),
+        }
+        self.actions_since_snapshot = 0;
+        self.last_predictor_snapshot = Instant::now();
     }
 }
 
@@ -714,6 +764,8 @@ mod tests {
             agent_windows: AgentWindows::default(),
             key_names: KeyNames::default(),
             follow_ups: VecDeque::new(),
+            actions_since_snapshot: 0,
+            last_predictor_snapshot: Instant::now(),
         }
     }
 

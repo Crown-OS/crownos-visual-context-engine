@@ -6,6 +6,7 @@
 //!
 //! [`Segment`]: context_core::Segment
 
+mod action_recorder;
 mod classifier;
 mod correlator;
 mod doc_key;
@@ -19,6 +20,7 @@ mod segmenter;
 mod utils;
 mod working_memory;
 
+pub use action_recorder::ActionRecorder;
 pub use classifier::{classify, is_browser};
 pub use correlator::{Correlator, Trigger};
 pub use doc_key::{canonical_url, derive_doc_key, git_root, normalize_title, terminal_directory};

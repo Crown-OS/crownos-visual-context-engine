@@ -10,12 +10,14 @@ mod api_inlet;
 mod browser;
 mod capture;
 mod capture_output;
+mod consolidation;
 mod key_names;
 mod local_sensitivity;
 mod logging;
 mod pipeline;
 #[cfg(test)]
 mod pipeline_privacy_tests;
+mod prediction;
 mod resume;
 mod retention;
 mod shared;
@@ -110,8 +112,12 @@ async fn main() -> Result<()> {
     let (outlet, observations) = mpsc::sync_channel(OBSERVATION_QUEUE);
     let browser_reports =
         browser::BrowserReports::new(observes_the_compositor.then(|| outlet.clone()));
-    let engine = resume::resumed_engine(&reader).context("resuming from the store")?;
-    let shared = Arc::new(Mutex::new(Shared::with_engine(engine, section.enabled)));
+    let (engine, next_actions) = resume::resumed(&reader).context("resuming from the store")?;
+    let shared = Arc::new(Mutex::new(Shared::resumed(
+        engine,
+        next_actions,
+        section.enabled,
+    )));
     let readings = RecentReadings::default();
     let accessibility = if observes_the_compositor {
         let host = ContextHost::new(link.clone(), Arc::clone(&policy), Arc::clone(&shared));
@@ -192,6 +198,12 @@ async fn main() -> Result<()> {
         link,
         capturing,
     )?;
+    let consolidation = consolidation::Consolidation::spawn(
+        state_dir.clone(),
+        Arc::clone(&shared),
+        writer.handle(),
+    )
+    .context("starting the consolidation thread")?;
 
     tracing::info!(
         service = context_protocol::SERVICE,
@@ -238,6 +250,7 @@ async fn main() -> Result<()> {
     }
     drop(accessibility);
     drop(handler);
+    consolidation.stop();
     pipeline.stop();
     drop(writer);
     Ok(())

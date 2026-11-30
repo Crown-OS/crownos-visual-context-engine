@@ -4,11 +4,12 @@
 use std::collections::BTreeMap;
 
 use context_core::{
-    AppRef, Observation, ObservationKind, Segment, SegmentId, SessionState, Timestamp, WindowIdent,
-    WindowRecord,
+    AppRef, Observation, ObservationKind, Segment, SegmentId, SessionState, TimedAction, Timestamp,
+    WindowIdent, WindowRecord,
 };
 use context_protocol::CurrentContext;
 
+use crate::action_recorder::ActionRecorder;
 use crate::classifier::classify;
 use crate::correlator::{Correlator, Due};
 use crate::doc_key::derive_doc_key;
@@ -24,6 +25,8 @@ pub enum EngineEvent {
     /// A capture is wanted.
     Capture(Due),
     ContextChanged(CurrentContext),
+    /// The user did one of the closed actions of the next-action model.
+    Action(TimedAction),
 }
 
 #[derive(Debug)]
@@ -35,6 +38,7 @@ pub struct Engine {
     episodes: EpisodeBuilder,
     correlator: Correlator,
     working: WorkingMemory,
+    recorder: ActionRecorder,
     home: Option<String>,
     observing: bool,
     session: SessionState,
@@ -56,6 +60,7 @@ impl Engine {
             episodes: EpisodeBuilder::default(),
             correlator: Correlator::default(),
             working: WorkingMemory::default(),
+            recorder: ActionRecorder::default(),
             home,
             observing: true,
             session: SessionState::Active,
@@ -178,6 +183,27 @@ impl Engine {
             }
             _ => self.segmenter.tick(t),
         };
+        let focused_window = observation
+            .window()
+            .or(self.working.focus.as_ref())
+            .cloned();
+        let focused_record = focused_window.as_ref().and_then(|w| self.windows.get(w));
+        let focused_app = focused_window.as_ref().and_then(|w| self.app_of(w));
+        let mut actions = self
+            .recorder
+            .observe(observation, focused_record, focused_app.as_ref());
+        let focused_is_sensitive = focused_record.is_some_and(|record| record.sensitivity.any());
+        for event in &segment_events {
+            if let SegmentEvent::Opened(segment) = event
+                && let Some(opened) = ActionRecorder::opened(segment, focused_is_sensitive)
+            {
+                actions.push(opened);
+            }
+        }
+        for action in actions {
+            self.working.note_action(action.clone());
+            events.push(EngineEvent::Action(action));
+        }
         let mut context_changed = false;
         for event in segment_events {
             match &event {

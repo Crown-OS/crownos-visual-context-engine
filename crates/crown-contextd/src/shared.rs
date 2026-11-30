@@ -4,6 +4,7 @@ use context_engine::Engine;
 use context_protocol::CaptureState;
 
 use crate::local_sensitivity::LocalSensitivity;
+use crate::prediction::NextActions;
 
 #[derive(Debug)]
 pub(crate) struct Shared {
@@ -17,15 +18,16 @@ pub(crate) struct Shared {
     pub(crate) observations_dropped: u64,
     /// Windows the engine itself holds as sensitive, for capture and the a11y collector alike.
     pub(crate) locally_sensitive: LocalSensitivity,
+    pub(crate) next_actions: NextActions,
 }
 
 impl Shared {
     #[cfg(test)]
     pub(crate) fn new(enabled: bool) -> Self {
-        Self::with_engine(Engine::default(), enabled)
+        Self::resumed(Engine::default(), NextActions::default(), enabled)
     }
 
-    pub(crate) fn with_engine(engine: Engine, enabled: bool) -> Self {
+    pub(crate) fn resumed(engine: Engine, next_actions: NextActions, enabled: bool) -> Self {
         Self {
             engine,
             enabled,
@@ -35,6 +37,7 @@ impl Shared {
             observations_seen: 0,
             observations_dropped: 0,
             locally_sensitive: LocalSensitivity::default(),
+            next_actions,
         }
     }
 

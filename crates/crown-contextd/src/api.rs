@@ -8,9 +8,9 @@ use context_core::{CommandRun, Micros, Observation, ObservationKind, Timestamp};
 use context_protocol::context::{ContextChanged, PeerHandler, SegmentClosed};
 use context_protocol::{
     CommandReport, CurrentContext, EpisodeId, EpisodeView, Explanation, ForgetReport,
-    ForgetRequest, Granularity, MemoryAssertion, MemoryKind, MemoryRef, Provenance, ResultKind,
-    SearchHit, SearchQuery, SearchResults, SegmentView, SourceKind, Status, Timeline,
-    TimelineQuery,
+    ForgetRequest, Granularity, MemoryAssertion, MemoryKind, MemoryRef, PredictedAction,
+    Provenance, ResultKind, SearchHit, SearchQuery, SearchResults, SegmentView, SourceKind, Status,
+    Timeline, TimelineQuery,
 };
 use context_store::{Store, Write, WriteHandle};
 use crownos_config::schema::Scope;
@@ -24,6 +24,7 @@ use crate::shared::Shared;
 
 const MAX_RESULTS: u32 = 200;
 const DESKTOP_CONTEXT: &str = "desktop";
+const MAX_PREDICTIONS: u32 = 12;
 
 /// The context a preference is kept in: the project, or the whole desktop.
 fn preference_context(project: Option<&str>) -> String {
@@ -517,6 +518,25 @@ impl PeerHandler for Api {
             .lock()
             .map_err(|_| RemoteError::new(RemoteError::HANDLER, "engine state poisoned"))?;
         self.browser.take(&mut shared, &report)
+    }
+
+    fn predict_next(
+        &mut self,
+        caller: Caller<'_>,
+        count: u32,
+    ) -> Result<Vec<PredictedAction>, RemoteError> {
+        self.authorize(caller, "predict_next", Some(Scope::Metadata))?;
+        let shared = self.shared()?;
+        let project = shared
+            .engine
+            .working_memory()
+            .segment
+            .as_ref()
+            .and_then(|segment| segment.cwd.clone());
+        let count = usize::try_from(count.min(MAX_PREDICTIONS)).unwrap_or(0);
+        Ok(shared
+            .next_actions
+            .predict(project.as_deref(), Timestamp::now(), count))
     }
 
     fn report_command(&mut self, caller: Caller<'_>, report: CommandReport) {

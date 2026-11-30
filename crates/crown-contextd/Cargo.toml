@@ -20,6 +20,8 @@ context-capture = { workspace = true }
 context-infer-client = { workspace = true }
 context-store = { workspace = true }
 context-engine = { workspace = true }
+context-predict = { workspace = true }
+context-semantic = { workspace = true }
 context-eval = { workspace = true }
 crownos-ipc = { workspace = true, features = ["tokio"] }
 crownos-config = { workspace = true }
