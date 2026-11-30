@@ -8,7 +8,7 @@ const MAX_PROCESSES: usize = 64;
 
 /// The working directory of `pid` first, then those of its descendants, breadth first, without
 /// repeats. Processes that end while they are read are skipped.
-pub(crate) fn working_directories(pid: i32) -> Vec<PathBuf> {
+pub fn working_directories(pid: i32) -> Vec<PathBuf> {
     let mut directories = Vec::new();
     if pid <= 0 {
         return directories;

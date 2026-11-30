@@ -18,6 +18,8 @@ mod importance;
 mod page_kind;
 mod segmenter;
 mod utils;
+
+pub use utils::process_tree::working_directories;
 mod working_memory;
 
 pub use action_recorder::ActionRecorder;

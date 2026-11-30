@@ -36,7 +36,15 @@ impl KeyNames {
         if !is_secret_document(&window.title) {
             return None;
         }
-        let path = context_engine::editor_file(window, self.home.as_deref())?;
+        let Some(path) = context_engine::editor_file(window, self.home.as_deref()) else {
+            tracing::debug!(
+                title = %window.title,
+                pid = window.pid,
+                directories = ?context_engine::working_directories(window.pid),
+                "a key file title, but no file was found below the folders of its processes"
+            );
+            return None;
+        };
         let metadata = std::fs::metadata(&path).ok()?;
         if !metadata.is_file() || metadata.len() > MAX_KEY_FILE_BYTES {
             return None;

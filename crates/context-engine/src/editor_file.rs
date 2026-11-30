@@ -154,6 +154,30 @@ mod tests {
     }
 
     #[test]
+    fn a_vs_code_title_finds_the_file_through_a_child_process() {
+        let root = std::env::temp_dir().join(format!("editor-child-{}", std::process::id()));
+        let app = root.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join(".env"), "KEY=").unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("5")
+            .current_dir(&app)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let window = WindowRecord {
+            title: ".env - app - Visual Studio Code".into(),
+            pid: i32::try_from(std::process::id()).unwrap(),
+            ..WindowRecord::default()
+        };
+        let found = editor_file(&window, None);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(found, Some(app.join(".env")));
+    }
+
+    #[test]
     fn the_file_is_found_below_the_folder_of_a_process() {
         let root = std::env::temp_dir().join(format!("editor-file-{}", std::process::id()));
         let app = root.join("web").join("app");
