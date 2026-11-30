@@ -1,6 +1,6 @@
 # 09 — Signals, Prediction and the Two Consumers
 
-Status: **RESEARCH, 2026-11-29.** Nothing in this file is built yet.
+Status: **RESEARCH, 2026-11-29. Decisions added 2026-11-30 (§29.1).** Nothing in this file is built yet.
 Scope: what the VCE must give to the Suja suggestions work and the agent workspace v1 work, what the VCE can learn from each app and from the compositor, how to predict the next action, and the privacy rules for each new signal.
 
 This file adds to [01-research.md](01-research.md) and [03-memory.md](03-memory.md). It does not repeat them. Tags are the same as in the [README](README.md#how-to-read-this): **[V]** verified, **[R]** reported, **[A]** assumption.
@@ -181,18 +181,18 @@ Cost: Z near zero, L one read, M a file copy or OCR, H VLM.
 
 | App | Best source | Fallback | Notes |
 |---|---|---|---|
-| VS Code | Title `${dirty}${activeEditorShort} - ${rootName} - ${appName}` (user can change it, read `settings.json` `window.title`) ([docs](https://code.visualstudio.com/docs/reference/variables-reference)) [R] | `globalStorage/state.vscdb`, key `history.recentlyOpenedPathsList` [R, not documented] | AT-SPI gives no editor text on Linux, also with basic mode (eval/results/a11y-cost-2026-11-23.md) [V]. A small VS Code extension gives the active file, language, diagnostics, git state and terminal command exit codes. This is the richest source |
-| Zed | Title (`window_title_format` from v1.20) [R] | Workspace DB under `~/.local/share/zed/` [unverified] | Upstream AT-SPI not confirmed |
-| JetBrains | Title, `recentProjects.xml` | Built-in MCP server (2025.2+, opt-in) | AT-SPI not reliable under WLToolkit [unverified] |
+| VS Code | Title `${dirty}${activeEditorShort} - ${rootName} - ${appName}` (user can change it, read `settings.json` `window.title`) ([docs](https://code.visualstudio.com/docs/reference/variables-reference)) [R] | The accessibility tree (§22.7) | AT-SPI gives no editor text on Linux in basic mode (eval/results/a11y-cost-2026-11-23.md) [V]. Full renderer accessibility and `editor.accessibilitySupport: "on"` are not measured yet (spike §29.2). No VS Code extension (decision 4) |
+| Zed | Title (`window_title_format` from v1.20) [R] | The accessibility tree | Upstream AT-SPI not confirmed |
+| JetBrains | Title | The accessibility tree | AT-SPI not reliable under WLToolkit [unverified]. The built-in MCP server is not used (decision 4) |
 | Neovim | Terminal signals + `nvim` child in `/proc` | `nvim --server <sock> --remote-expr` | — |
 
-Root path from the title: the title gives only the folder **name**. Resolve it to a path through `/proc/<pid>/cwd` of the editor's child processes or through the recent-workspaces list [A]. This produces `DocKey::File`.
+Root path from the title: the title gives only the folder **name**. Resolve it to a path through `/proc/<pid>/cwd` of the editor's child processes (language servers, terminals and git run in the root) [A]. The VCE does not read app-private state files such as `state.vscdb` (decision 4). This produces `DocKey::File`.
 
 **Terminals**
 
 OSC 7 (cwd) and OSC 133 (prompt and command marks with exit status) go to the terminal, not to the VCE. Only kitty (`kitten @ ls`: `cwd`, `last_reported_cmdline`, `last_cmd_exit_status`) and wezterm (`wezterm cli list`) give them back [R]. foot, ghostty and Alacritty give no read API [R].
 
-Recommendation: a **CrownOS shell hook**, the same for all terminals. bash `PROMPT_COMMAND`, zsh `precmd`/`preexec`, fish `fish_preexec`/`fish_postexec` send `{cwd, command head, exit, duration}` to a VCE socket [A]. Rules for it:
+Decision: a **CrownOS shell hook**, the same for all terminals, **on by default** (decision 2). bash `PROMPT_COMMAND`, zsh `precmd`/`preexec`, fish `fish_preexec`/`fish_postexec` send `{cwd, command head, exit, duration}` to a VCE socket [A]. Rules for it:
 - Send `argv[0]` and the subcommand only (`cargo test`, `git push`). Run the secret scanner on the rest and drop it.
 - Skip commands that start with a space (`HISTCONTROL=ignorespace`) and fish private mode.
 - A `sudo` or `ssh` foreground marks the context as lower trust. Password prompts zero the text counts.
@@ -202,7 +202,8 @@ Fallbacks: kitty and wezterm APIs, Atuin `history.db` (has exit and duration), t
 **Browsers**
 
 - The user's own Chromium profile cannot be read over CDP. From Chrome 136, `--remote-debugging-*` is ignored on the default profile ([Chrome blog](https://developer.chrome.com/blog/remote-debugging-port)) [R]. Firefox removed CDP [R]. CDP stays for the agent browser profile in computer-use.
-- Sources for the user's browser: title (Z), AT-SPI `DocURL` when a11y is on (L), a copy of the `History` / `places.sqlite` file with its WAL at most once a minute (M), and an optional extension with native messaging (best: URL, incognito, password and one-time-code fields).
+- Decision: a **CrownOS browser extension** (decision 3). It talks to the VCE through native messaging and sends the URL, the incognito flag, the page kind and the kinds of focused fields (password, one-time code). It never sends page text or field values. Page text comes from the accessibility tree, as for other apps.
+- Without the extension: title (Z) and AT-SPI `DocURL` when a11y is on (L). The VCE does not copy the `History` or `places.sqlite` files.
 - Store the host and a path class. Remove query strings (`code=`, `state=`, tokens).
 - Page kinds come from a **rule table in data, not code**: PR, issue, CI run, API-keys page, docs host, video, login.
 
@@ -220,18 +221,39 @@ Fallbacks: kitty and wezterm APIs, Atuin `history.db` (has exit and duration), t
 
 **Sensitive apps.** Use a static veto list by app_id: KeePassXC, Bitwarden, 1Password, Seahorse, KWalletManager, crownos-secrets-manager, the polkit agent, pinentry. Also `chrome://password-manager` and `about:logins`. Store only "sensitive app, N seconds". For settings apps, store the panel name only.
 
+### 22.7 One reader for all apps: the accessibility tree
+
+Decision 4: the VCE has no per-app integrations except the shell hook and the browser extension. It reads every other app through its accessibility tree, in the same way as Vercel's agent-browser ([repo](https://github.com/vercel-labs/agent-browser), [snapshots](https://agent-browser.dev/snapshots)) [R] and crownos-computer-use (`@s3:e7` refs) [V]:
+
+- One snapshot per read: a compact list of nodes with role, name, value and state. Non-interactive containers are removed. Each interactive node has a short ref that is valid only for that snapshot.
+- The VCE stores no refs. It uses the snapshot for text lines, screen states (§22.4) and redaction boxes. Computer use uses the same kind of snapshot to act.
+- Changes to the collector today (`context-collect/src/a11y/`):
+  - Read names for buttons, menu items and other interactive roles, not only for labels (`node.rs:34-45`).
+  - Read the `Value` interface, for empty-field and form states.
+  - Read `REQUIRED`, `EDITABLE`, `CHECKED` and `FOCUSED` states.
+  - Keep the password stop (`read.rs:53-54`).
+- One snapshot builder for the VCE and computer use, in a shared crate, so both see the same tree. Computer use calls `Component.GetExtents`. That raises Chromium's accessibility mode and its cost, so the shared builder asks for extents only when an agent or the redaction pipeline needs boxes [A].
+- Electron apps (VS Code, Slack, Discord) give a tree only when accessibility is on before they start. The session accessibility setting turns it on (`crownpositor/compositor/src/state/session_accessibility.rs`) [V]. The cost and the text it gives for VS Code are spike §29.2.
+- OCR stays the fallback for apps with no tree (Blender, games, canvas areas).
+- System-wide sources are not app integrations, and they stay: notifications, MPRIS, PipeWire, `recently-used.xbel`, `/proc` and `git status` in a known repo root.
+
 **CrownUI apps.** Each crownui app has an MCP socket with `ui_tree` (`crownui/mcp/src/endpoint.rs`) [V]. The VCE does not read it yet (`structured_text.rs:1-2`) [V]. This is the best source for CrownOS apps: full tree, roles and secret-input flags at no OCR cost.
 
 ### 22.6 The `.env` example, end to end
 
 1. T0: the VS Code title gives `.env` and the folder name.
-2. T1: the root path comes from `/proc` or the recent-workspaces list.
+2. T1: the root path comes from `/proc` (§22.5).
 3. T1: the VCE reads `<root>/.env` once, line by line. It keeps `KEY` and `empty | set` and drops every value at parse time. It does not embed the file and does not store the lines.
 4. The semantic writer stores facts: `project uses env OPENAI_API_KEY (empty)`.
 5. The context pack gives `screen_state: env_file_with_empty_secrets` and the names.
 6. Suja checks the names against the secrets manager `list` and makes the pills.
 
-No value reaches OCR, the store or a model. This is cheaper and safer than OCR [A]. Reading a file is a new kind of access for the VCE, so it must be limited to the focused document, to the path patterns in Suja plan §2.4, and to users who allow it.
+No value reaches OCR, the store or a model. This is cheaper and safer than OCR [A]. Decision 1: the VCE may read the focused file for **key names only**. The reader:
+- opens only the focused document, and only when its name matches `.env*`, `*.pem`, `id_*`, `*.key` or `credentials*`;
+- keeps for each line the name before `=` or `:` and a flag `empty | set`, and drops the value in the same step, before the line leaves the reader;
+- keeps nothing for a `*.pem`, `id_*` or `*.key` file except "key file open";
+- stores no line, makes no embedding, and sends nothing to a model;
+- has a test that fails if any value byte from a fixture reaches the store, the pack or a log.
 
 ---
 
@@ -414,7 +436,9 @@ The VCE parts of Suja S0, S1 and S1b, with the bugs in §21 first. Each mileston
 | **V0 Fixes** | B1–B7 and B10: ids continue after restart, restore working memory, fix both `forget` bugs, `pause` resume, `remember` without values, scan titles, enforce `retention_days` | Restart test keeps old rows. `forget --app unknown` deletes nothing. Retention test prunes |
 | **V1 Redaction** | Redact spans and keep the line. Name rule without `\b`. New prefixes. Entropy rule. Path rule for `.env*`, `*.pem`, `id_*`, `*.key`, `credentials*`. Tests in `context-policy/tests/` | A `.env` with real-format fake keys is stored as names only |
 | **V2 Agent separation** | Skip or tag windows on `AGENT-*` and `HEADLESS-1`. Agent episodes. Read `origin` when v3 exists | A replay with agent windows leaves user segments unchanged |
-| **V3 Actions** | Bind protocol v3, `Interaction` observation, action ring, `actions` table with 1 s symbols, shell hook socket, `DocKey::File` from editor titles | `crown-context tail` shows actions for a scripted session |
+| **V3 Actions** | Bind protocol v3, `Interaction` observation, action ring, `actions` table with 1 s symbols, shell hook socket and the hook scripts for bash, zsh and fish (on by default through the CrownOS shell defaults in crownos-iso), `DocKey::File` from editor titles and `/proc` | `crown-context tail` shows actions and command results for a scripted session |
+| **V3b Tree reader and key names** | The agent-browser style snapshot (§22.7): names of interactive roles, `Value`, states. One shared snapshot builder with computer use. The names-only reader for the focused `.env` (§22.6). The VS Code spike (§29.2) | A `.env` fixture gives names and `empty | set` only. A GTK4, Qt and Electron app each give a snapshot in a nested crownpositor |
+| **V3c Browser extension** | A CrownOS extension for Chromium-based browsers and Firefox, with a native messaging host that sends URL, incognito, page kind and focused field kinds to the VCE. Packaged with the VCE | The PR page, API-keys page and login page fixtures give the right page kind. No page text crosses the native messaging pipe |
 | **V4 Prediction** | `context-predict` with `ppm-mix`, snapshot, nightly calibration, `predict_next(k)`. Replay eval | The scripted day puts the repeated step first. Update < 1 µs |
 | **V5 Memories** | Semantic writer, closed predicates, entity resolution, `procedures` and `preferences` tables, nightly PrefixSpan, real `remember` | Facts and procedures appear after the scripted day |
 | **V6 Retrieval and pack** | sqlite-vec bit + int8, RRF, `related_cache`, `context_pack` with trust labels, screen-state rules | `context_pack` < 30 ms at p95 with 10⁵ segments |
@@ -427,12 +451,20 @@ Dependencies outside this repo:
 
 ---
 
-## 29. Open questions and spikes
+## 29. Decisions, open questions and spikes
 
-1. **Reading files.** May the VCE read the focused `.env` for names only (§22.6), or must it use OCR only? This is a new kind of access.
-2. **Shell hook.** Ship it in the CrownOS shell defaults, or opt-in only?
-3. **Browser extension.** Build a CrownOS extension for URL, incognito and field kinds, or stay with title, AT-SPI and history copies?
-4. **VS Code extension.** The same question. It is the only good source for editor diagnostics.
-5. **Spikes to run in a nested crownpositor:** Zed and JetBrains AT-SPI, Chromium `DocURL` per version, ghostty and Alacritty query APIs, Slack, Discord and Gmail title formats, whether Smithay shows the paste target of a client-to-client offer.
-6. **Model licences:** Ferret-UI Lite, UI-TARS-2 and grounders built on Qwen2.5-VL-3B (Qwen Research licence) before any of them is chosen.
-7. **sqlite-vec:** benchmark bit + int8 rescore on the target hardware.
+### 29.1 Decisions (user, 2026-11-30)
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | May the VCE read the focused `.env`? | Yes, for key names only (§22.6) |
+| 2 | Shell hook | On by default (§22.5) |
+| 3 | Browser extension | Yes (§22.5) |
+| 4 | VS Code extension | No. Other apps are read through the accessibility tree, as in Vercel's agent-browser (§22.7) |
+
+### 29.2 Spikes and open questions
+
+1. **VS Code through the tree.** Start VS Code with accessibility on (session setting, then `editor.accessibilitySupport: "on"`). Measure what text and diagnostics the tree gives, and the CPU and memory cost. If the tree gives no editor text, editor text stays with OCR.
+2. **Spikes to run in a nested crownpositor:** Zed and JetBrains AT-SPI, Chromium `DocURL` per version, ghostty and Alacritty query APIs, Slack, Discord and Gmail title formats, whether Smithay shows the paste target of a client-to-client offer.
+3. **Model licences:** Ferret-UI Lite, UI-TARS-2 and grounders built on Qwen2.5-VL-3B (Qwen Research licence) before any of them is chosen.
+4. **sqlite-vec:** benchmark bit + int8 rescore on the target hardware.
