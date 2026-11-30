@@ -85,6 +85,12 @@ async fn main() -> Result<()> {
         CompositorLink::default()
     };
     let observes_the_compositor = cli.replay.is_none() && section.enabled;
+    if !section.enabled {
+        tracing::warn!(
+            "visual_context is not enabled: the engine serves its API but keeps nothing it sees; \
+             set `enabled: true` in visual_context.ron to observe"
+        );
+    }
     let inferd = observes_the_compositor.then(|| InferdClient::new(cli.socket_dir.clone()));
     rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
         .context("turning off core dumps and ptrace for this process")?;
