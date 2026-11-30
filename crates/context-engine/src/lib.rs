@@ -12,6 +12,7 @@ mod engine;
 mod episodes;
 mod heartbeat;
 mod importance;
+mod page_kind;
 mod segmenter;
 mod working_memory;
 
@@ -22,5 +23,6 @@ pub use engine::{Engine, EngineEvent};
 pub use episodes::{EpisodeBuilder, EpisodeEvent};
 pub use heartbeat::{Heartbeat, merge_heartbeat};
 pub use importance::importance;
+pub use page_kind::classify_page;
 pub use segmenter::{SegmentEvent, Segmenter, SegmenterConfig};
 pub use working_memory::WorkingMemory;

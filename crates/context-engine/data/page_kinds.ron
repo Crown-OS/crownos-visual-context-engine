@@ -1,0 +1,74 @@
+// What kind of page a browser shows. The first rule that matches gives the kind; no match
+// gives Other. A rule matches when each of its conditions matches:
+// - host: a regex on the host of the URL, in lower case;
+// - path: a regex on the path of the URL;
+// - title: a regex on the tab title or the window title;
+// - og_type (in snake case, such as video), password_field, video_playing: the page
+//   signals of the browser extension.
+// Without the extension there is no URL and no signal, so only the title rules can match.
+#![enable(implicit_some)]
+[
+    // API-key pages show secrets: contextd makes their window sensitive.
+    (kind: ApiKeys, host: r"^platform\.openai\.com$", path: r"api-keys"),
+    (kind: ApiKeys, host: r"^(console\.anthropic\.com|platform\.claude\.com)$", path: r"^/settings/keys"),
+    (kind: ApiKeys, host: r"^build\.nvidia\.com$", path: r"api-keys?"),
+    (kind: ApiKeys, host: r"(^|\.)ngc\.nvidia\.com$", path: r"^/setup/(api-keys?|personal-keys)"),
+    (kind: ApiKeys, host: r"^aistudio\.google\.com$", path: r"^/(app/)?apikey"),
+    (kind: ApiKeys, host: r"^huggingface\.co$", path: r"^/settings/tokens"),
+    (kind: ApiKeys, host: r"^github\.com$", path: r"^/settings/(tokens|personal-access-tokens)"),
+    (kind: ApiKeys, title: r"(?i)^api keys\b"),
+
+    (kind: Login, password_field: true),
+
+    (kind: PullRequest, host: r"^(www\.)?github\.com$", path: r"^/[^/]+/[^/]+/pull/\d+"),
+    (kind: PullRequest, path: r"/-/merge_requests/\d+"),
+    (kind: PullRequest, host: r"^codeberg\.org$", path: r"^/[^/]+/[^/]+/pulls/\d+"),
+    (kind: PullRequest, host: r"^bitbucket\.org$", path: r"/pull-requests/\d+"),
+    (kind: PullRequest, title: r"· Pull Request #\d+ ·"),
+    (kind: PullRequest, title: r"\(!\d+\) · Merge requests"),
+
+    (kind: Issue, host: r"^(www\.)?github\.com$", path: r"^/[^/]+/[^/]+/issues/\d+"),
+    (kind: Issue, path: r"/-/issues/\d+"),
+    (kind: Issue, host: r"^codeberg\.org$", path: r"^/[^/]+/[^/]+/issues/\d+"),
+    (kind: Issue, host: r"\.atlassian\.net$", path: r"^/browse/[A-Z][A-Z0-9]*-\d+"),
+    (kind: Issue, title: r"· Issue #\d+ ·"),
+    (kind: Issue, title: r"\(#\d+\) · Issues"),
+
+    (kind: CiRun, path: r"/actions/runs/\d+"),
+    (kind: CiRun, path: r"/-/(pipelines|jobs)/\d+"),
+    (kind: CiRun, host: r"^app\.circleci\.com$", path: r"^/pipelines/"),
+
+    (kind: Mail, host: r"^(mail\.google\.com|outlook\.(live|office|office365)\.com|mail\.proton\.me|app\.fastmail\.com|app\.tuta\.com|mail\.yahoo\.com)$"),
+    (kind: Mail, title: r" - Gmail\b"),
+    (kind: Mail, title: r"(?i)\| proton mail\b"),
+    (kind: Mail, title: r"^Mail - .+ - Outlook\b"),
+
+    (kind: Chat, host: r"^(app\.slack\.com|web\.whatsapp\.com|web\.telegram\.org|teams\.microsoft\.com|chat\.google\.com|app\.element\.io|messages\.google\.com)$"),
+    (kind: Chat, host: r"^discord\.com$", path: r"^/channels/"),
+    (kind: Chat, title: r" - Slack\b"),
+    (kind: Chat, title: r"^Discord \| |\| Discord\b"),
+    (kind: Chat, title: r"^WhatsApp\b"),
+
+    (kind: Video, video_playing: true),
+    (kind: Video, og_type: video),
+    (kind: Video, host: r"^(www\.|m\.)?youtube\.com$", path: r"^/(watch|shorts/|live/)"),
+    (kind: Video, host: r"^youtu\.be$"),
+    (kind: Video, host: r"^(www\.)?vimeo\.com$", path: r"^/\d+"),
+    (kind: Video, host: r"^(www\.)?twitch\.tv$"),
+    (kind: Video, host: r"^(www\.)?netflix\.com$", path: r"^/watch/"),
+    (kind: Video, title: r" - YouTube\b"),
+
+    // Google Docs is writing, not documentation.
+    (kind: Other, host: r"^docs\.google\.com$"),
+    (kind: Docs, host: r"^docs\."),
+    (kind: Docs, host: r"\.readthedocs\.io$"),
+    (kind: Docs, host: r"^(doc\.rust-lang\.org|developer\.mozilla\.org|learn\.microsoft\.com|wiki\.archlinux\.org|man7\.org|devdocs\.io|en\.cppreference\.com|pkg\.go\.dev)$"),
+    (kind: Docs, title: r"\| MDN\b"),
+    (kind: Docs, title: r" - Rust\b"),
+    (kind: Docs, title: r"(?i)\bdocumentation\b|Read the Docs"),
+
+    (kind: Login, path: r"(?i)/(login|log-in|signin|sign-in|sign_in|logon)(/|$)"),
+    (kind: Login, path: r"/sessions?/new$"),
+    (kind: Login, host: r"^(login\.microsoftonline\.com|login\.live\.com)$"),
+    (kind: Login, title: r"(?i)^(sign in|log in|login)\b"),
+]

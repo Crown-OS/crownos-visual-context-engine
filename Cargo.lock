@@ -589,8 +589,11 @@ dependencies = [
  "context-core",
  "context-eval",
  "context-protocol",
+ "regex",
+ "ron",
  "serde",
  "serde_json",
+ "thiserror",
  "url",
 ]
 
