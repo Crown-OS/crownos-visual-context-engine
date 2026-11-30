@@ -21,6 +21,9 @@ pub struct ActionRecorder {
     /// The compositor said that the next focus change is not the user's.
     focus_from_elsewhere: bool,
     settled_at: Option<Timestamp>,
+    /// The screen state last recorded since the focus last moved, so a key file read again
+    /// gives no second action.
+    last_screen_state: Option<ScreenStateKind>,
 }
 
 impl ActionRecorder {
@@ -56,9 +59,11 @@ impl ActionRecorder {
             } => interaction_action(*kind, detail).map_or_else(Vec::new, action),
             ObservationKind::AgentTask { state, .. } => action(Action::AgentTask { state: *state }),
             ObservationKind::Focus(Some(_)) if std::mem::take(&mut self.focus_from_elsewhere) => {
+                self.last_screen_state = None;
                 Vec::new()
             }
             ObservationKind::Focus(Some(_)) => app.map_or_else(Vec::new, |app| {
+                self.last_screen_state = None;
                 let sensitive = window.is_some_and(|record| record.sensitivity.any());
                 action(Action::Focus {
                     app: context_core::Label::new(&app.app_key, sensitive),
@@ -98,9 +103,14 @@ impl ActionRecorder {
                 source: TextSource::KeyFile,
                 lines,
                 ..
-            } if lines.iter().any(|line| is_empty_key(line)) => action(Action::ScreenState {
-                kind: ScreenStateKind::EnvMissingKeys,
-            }),
+            } if lines.iter().any(|line| is_empty_key(line)) => {
+                let kind = ScreenStateKind::EnvMissingKeys;
+                if self.last_screen_state.replace(kind) == Some(kind) {
+                    Vec::new()
+                } else {
+                    action(Action::ScreenState { kind })
+                }
+            }
             _ => Vec::new(),
         }
     }

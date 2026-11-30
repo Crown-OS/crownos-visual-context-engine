@@ -39,6 +39,9 @@ pub struct Engine {
     correlator: Correlator,
     working: WorkingMemory,
     recorder: ActionRecorder,
+    /// The window that had the focus when the engine started, until the focus moves. Its
+    /// document was open before the engine, so opening its segment is not the user's action.
+    startup_focus: Option<WindowIdent>,
     home: Option<String>,
     observing: bool,
     session: SessionState,
@@ -61,6 +64,7 @@ impl Engine {
             correlator: Correlator::default(),
             working: WorkingMemory::default(),
             recorder: ActionRecorder::default(),
+            startup_focus: None,
             home,
             observing: true,
             session: SessionState::Active,
@@ -224,7 +228,10 @@ impl Engine {
         };
         let focused_is_sensitive = focused_record.is_some_and(|record| record.sensitivity.any());
         for event in &segment_events {
+            let opened_before_start =
+                self.startup_focus.is_some() && self.startup_focus == self.working.focus;
             if let SegmentEvent::Opened(segment) = event
+                && !opened_before_start
                 && let Some(opened) = ActionRecorder::opened(segment, focused_is_sensitive)
             {
                 actions.push(opened);
@@ -232,6 +239,13 @@ impl Engine {
         }
         if self.recorder.is_settling(t) {
             actions.clear();
+            if let Some(ObservationKind::Focus(Some(window))) = observation.map(|o| &o.kind) {
+                self.startup_focus = Some(window.clone());
+            }
+        } else if let Some(ObservationKind::Focus(window)) = observation.map(|o| &o.kind)
+            && window.as_ref() != self.startup_focus.as_ref()
+        {
+            self.startup_focus = None;
         }
         for action in actions {
             self.working.note_action(action.clone());
