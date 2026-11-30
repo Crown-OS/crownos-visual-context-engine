@@ -45,6 +45,7 @@ const STOP_WAIT: Duration = Duration::from_secs(5);
 pub(crate) enum Outgoing {
     Context(CurrentContext),
     Segment(SegmentView),
+    Action(String),
     /// `context_access.ron` changed: callers whose grant is gone are dropped.
     GrantsChanged,
     /// The user answered the first-use question for `key`, or nobody did.
@@ -440,6 +441,9 @@ impl Worker {
                     app_key,
                 });
                 shared.next_actions.learn(&action, project.as_deref());
+                let _ = self
+                    .events
+                    .send(Outgoing::Action(action.action().to_string()));
                 self.actions_since_snapshot += 1;
             }
         }
@@ -567,12 +571,8 @@ impl Worker {
         let Ok(mut shared) = shared.lock() else {
             return;
         };
-        let tick = Observation::new(
-            now,
-            ObservationKind::Session(context_core::SessionState::Active),
-        );
         if shared.engine.is_observing() {
-            for event in shared.engine.ingest(&tick) {
+            for event in shared.engine.tick(now) {
                 self.handle(&mut shared, event);
             }
         }

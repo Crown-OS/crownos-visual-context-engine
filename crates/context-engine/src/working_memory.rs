@@ -48,7 +48,12 @@ impl WorkingMemory {
         {
             self.recent_actions.pop_front();
         }
-        self.recent_actions.push_back(action);
+        let after = self
+            .recent_actions
+            .iter()
+            .rposition(|known| known.at().0 <= action.at().0)
+            .map_or(0, |index| index + 1);
+        self.recent_actions.insert(after, action);
     }
 
     /// The actions of the last 15 minutes, oldest first.
@@ -117,6 +122,23 @@ impl WorkingMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actions_stay_in_time_order_when_an_earlier_one_comes_late() {
+        let mut memory = WorkingMemory::default();
+        let at = |seconds| Timestamp::from_secs(seconds);
+        memory.note_action(TimedAction::new(context_core::Action::Copy, at(10)));
+        memory.note_action(TimedAction::new(context_core::Action::TypeBurst, at(30)));
+        memory.note_action(TimedAction::new(
+            context_core::Action::SwitchWorkspace,
+            at(20),
+        ));
+        let times: Vec<i64> = memory
+            .recent_actions()
+            .map(|action| action.at().0)
+            .collect();
+        assert_eq!(times, [at(10).0, at(20).0, at(30).0]);
+    }
 
     #[test]
     fn recent_documents_are_unique_and_most_recent_first() {

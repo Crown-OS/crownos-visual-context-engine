@@ -63,6 +63,9 @@ crownos_ipc::protocol! {
         event SegmentClosed { segment: SegmentView };
         /// Observation started or stopped.
         event CaptureStateChanged { state: CaptureState };
+        /// The user did one of the closed actions, such as `run_in_terminal(cargo test)`. It
+        /// needs the Metadata scope.
+        event ActionRecorded { action: String };
     }
 
     /// The inference worker, v1: tasks by name, models chosen inside. Each image comes as

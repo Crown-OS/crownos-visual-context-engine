@@ -3,21 +3,34 @@
 //! and a command becomes its head.
 
 use context_core::{
-    Action, AppRef, DocKey, InteractionKind, Observation, ObservationKind, Origin, ScreenStateKind,
-    Segment, SelectionKind, SwitchVia, TextSource, TimedAction, WindowRecord,
+    Action, AppRef, DocKey, InteractionKind, Micros, Observation, ObservationKind, Origin,
+    ScreenStateKind, Segment, SelectionKind, SwitchVia, TextSource, TimedAction, Timestamp,
+    WindowRecord,
 };
 
 /// Printable keys in one 2 s interval that count as typing, not as a shortcut or a correction.
 const TYPING_KEYS: u32 = 12;
+/// At its start the engine hears the state of the desktop again: the windows, the focus, the
+/// key file on screen. None of that is something the user did, so the first seconds give no
+/// action.
+const SETTLING: Micros = Micros::from_secs(5);
 
 #[derive(Debug, Default)]
 pub struct ActionRecorder {
     typing: bool,
     /// The compositor said that the next focus change is not the user's.
     focus_from_elsewhere: bool,
+    settled_at: Option<Timestamp>,
 }
 
 impl ActionRecorder {
+    /// Whether `t` is in the first seconds after the engine started, when the desktop's state
+    /// comes in again.
+    pub fn is_settling(&mut self, t: Timestamp) -> bool {
+        let settled_at = *self.settled_at.get_or_insert(t.plus(SETTLING));
+        t.0 < settled_at.0
+    }
+
     /// The actions that `observation` is, given the focused window and its app.
     pub fn observe(
         &mut self,
@@ -196,6 +209,14 @@ mod tests {
                 },
             },
         )
+    }
+
+    #[test]
+    fn the_first_seconds_after_a_start_give_no_action() {
+        let mut recorder = ActionRecorder::default();
+        assert!(recorder.is_settling(Timestamp::from_secs(100)));
+        assert!(recorder.is_settling(Timestamp::from_secs(104)));
+        assert!(!recorder.is_settling(Timestamp::from_secs(106)));
     }
 
     #[test]

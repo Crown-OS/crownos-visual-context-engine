@@ -108,7 +108,7 @@ impl Engine {
 
     pub fn ingest(&mut self, observation: &Observation) -> Vec<EngineEvent> {
         let t = observation.t;
-        let mut events: Vec<EngineEvent> = self
+        let events: Vec<EngineEvent> = self
             .correlator
             .observe(observation)
             .into_iter()
@@ -147,13 +147,20 @@ impl Engine {
                     .and_then(|w| self.windows.get(w))
                     .map(|record| record.title.clone())
                     .unwrap_or_default();
-                let focused = window.as_ref().and_then(|w| self.focused(w));
+                let focused = if self.session == SessionState::Locked {
+                    None
+                } else {
+                    window.as_ref().and_then(|w| self.focused(w))
+                };
                 self.segmenter.focus(focused, t)
             }
             ObservationKind::Session(state) => {
                 self.session = *state;
                 match state {
-                    SessionState::Active => self.segmenter.tick(t),
+                    SessionState::Active => {
+                        let focused = self.working.focus.clone().and_then(|w| self.focused(&w));
+                        self.segmenter.focus(focused, t)
+                    }
                     SessionState::Idle | SessionState::Locked => self.segmenter.interrupt(t),
                 }
             }
@@ -183,15 +190,38 @@ impl Engine {
             }
             _ => self.segmenter.tick(t),
         };
+        self.conclude(t, Some(observation), segment_events, events)
+    }
+
+    /// Lets time pass with no observation, so open segments and episodes close on time. It
+    /// changes no state that the compositor reported, such as idle or locked.
+    pub fn tick(&mut self, now: Timestamp) -> Vec<EngineEvent> {
+        let segment_events = self.segmenter.tick(now);
+        self.conclude(now, None, segment_events, Vec::new())
+    }
+
+    /// What follows from the segment events of one step: actions, labels, episodes and a new
+    /// context.
+    fn conclude(
+        &mut self,
+        t: Timestamp,
+        observation: Option<&Observation>,
+        segment_events: Vec<SegmentEvent>,
+        mut events: Vec<EngineEvent>,
+    ) -> Vec<EngineEvent> {
         let focused_window = observation
-            .window()
+            .and_then(Observation::window)
             .or(self.working.focus.as_ref())
             .cloned();
         let focused_record = focused_window.as_ref().and_then(|w| self.windows.get(w));
         let focused_app = focused_window.as_ref().and_then(|w| self.app_of(w));
-        let mut actions = self
-            .recorder
-            .observe(observation, focused_record, focused_app.as_ref());
+        let mut actions = match observation {
+            Some(observation) => {
+                self.recorder
+                    .observe(observation, focused_record, focused_app.as_ref())
+            }
+            None => Vec::new(),
+        };
         let focused_is_sensitive = focused_record.is_some_and(|record| record.sensitivity.any());
         for event in &segment_events {
             if let SegmentEvent::Opened(segment) = event
@@ -199,6 +229,9 @@ impl Engine {
             {
                 actions.push(opened);
             }
+        }
+        if self.recorder.is_settling(t) {
+            actions.clear();
         }
         for action in actions {
             self.working.note_action(action.clone());
@@ -265,12 +298,13 @@ impl Engine {
             }
             events.push(EngineEvent::Episode(episode_event));
         }
-        if context_changed
-            || matches!(
+        let focus_or_session = observation.is_some_and(|observation| {
+            matches!(
                 observation.kind,
                 ObservationKind::Focus(_) | ObservationKind::Session(_)
             )
-        {
+        });
+        if context_changed || focus_or_session {
             events.push(EngineEvent::ContextChanged(self.current_context(t)));
         }
         events

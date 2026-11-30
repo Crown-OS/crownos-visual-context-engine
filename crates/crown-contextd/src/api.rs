@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use context_collect::BridgeHandle;
 use context_core::{CommandRun, Micros, Observation, ObservationKind, Timestamp};
-use context_protocol::context::{ContextChanged, PeerHandler, SegmentClosed};
+use context_protocol::context::{ActionRecorded, ContextChanged, PeerHandler, SegmentClosed};
 use context_protocol::{
     CommandReport, ContextPack, CurrentContext, EpisodeId, EpisodeView, Explanation, ForgetReport,
     ForgetRequest, Granularity, MemoryAssertion, MemoryKind, MemoryRef, PredictedAction,
@@ -144,6 +144,9 @@ pub(crate) fn send_event(server: &mut Server, grants: &Grants, outgoing: Outgoin
         }
         Outgoing::Segment(segment) => server.emit_where(&SegmentClosed { segment }, |caller| {
             grants.of(caller).scopes.contains(Scope::Text)
+        }),
+        Outgoing::Action(action) => server.emit_where(&ActionRecorded { action }, |caller| {
+            grants.of(caller).scopes.contains(Scope::Metadata)
         }),
         Outgoing::Answered { .. } => Ok(()),
         Outgoing::GrantsChanged => {

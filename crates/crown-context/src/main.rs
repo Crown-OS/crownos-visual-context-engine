@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use context_protocol::context::{Client, ContextChanged, Event, SegmentClosed};
+use context_protocol::context::{ActionRecorded, Client, ContextChanged, Event, SegmentClosed};
 use context_protocol::{
     CommandReport, ForgetRequest, Granularity, Redaction, ResultKind, SearchQuery, TimeSelector,
     TimelineQuery,
@@ -151,6 +151,7 @@ fn main() -> Result<()> {
         Command::Tail => {
             client.subscribe_blocking::<ContextChanged>(REPLY_TIMEOUT)?;
             client.subscribe_blocking::<SegmentClosed>(REPLY_TIMEOUT)?;
+            client.subscribe_blocking::<ActionRecorded>(REPLY_TIMEOUT)?;
             loop {
                 while let Some(event) = client.next_event() {
                     match event {
@@ -159,6 +160,12 @@ fn main() -> Result<()> {
                         }
                         Event::ContextChanged(ContextChanged { context }) => {
                             print_context(&context)
+                        }
+                        Event::ActionRecorded(ActionRecorded { action }) if cli.json => {
+                            println!("{}", serde_json::json!({ "action": action }));
+                        }
+                        Event::ActionRecorded(ActionRecorded { action }) => {
+                            println!("action {action}");
                         }
                         Event::SegmentClosed(SegmentClosed { segment }) if cli.json => {
                             println!("{}", serde_json::to_string(&segment)?);
