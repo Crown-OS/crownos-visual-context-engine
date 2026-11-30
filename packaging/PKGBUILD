@@ -12,7 +12,7 @@
 pkgname=crownos-visual-context-engine
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="The CrownOS visual context engine: crown-contextd, the crown-context CLI and the crown-context-inferd model worker"
+pkgdesc="The CrownOS visual context engine: crown-contextd, the crown-context CLI, the crown-context-inferd model worker and the crown-context-browser native messaging host"
 arch=(x86_64)
 url="https://github.com/Crown-OS/crownos-visual-context-engine"
 license=('MIT OR Apache-2.0')
@@ -32,14 +32,22 @@ prepare() {
 build() {
   cd "$_workspace"
   export CARGO_TARGET_DIR="$srcdir/target"
-  cargo build --release --frozen -p crown-contextd -p crown-context
+  cargo build --release --frozen -p crown-contextd -p crown-context -p crown-context-browser
   find "$CARGO_TARGET_DIR" -maxdepth 3 -xtype l -name 'lib*.so' -delete
   cargo build --release --frozen -p crown-context-inferd --features vulkan
 }
 
 package() {
   cd "$_workspace"
-  install -Dm755 "$srcdir"/target/release/{crown-contextd,crown-context} -t "$pkgdir/usr/bin"
+  install -Dm755 "$srcdir"/target/release/{crown-contextd,crown-context,crown-context-browser} -t "$pkgdir/usr/bin"
+  # The native messaging host of the browser extension. Brave reads the Chromium and Chrome
+  # folders; it has no folder of its own under /etc.
+  local host_folder
+  for host_folder in etc/chromium etc/opt/chrome; do
+    install -Dm644 packaging/native-messaging/chromium.json "$pkgdir/$host_folder/native-messaging-hosts/org.crownos.context.json"
+  done
+  install -Dm644 packaging/native-messaging/firefox.json "$pkgdir/usr/lib/mozilla/native-messaging-hosts/org.crownos.context.json"
+  install -Dm644 browser-extension/{manifest.json,background.js,content.js,README.md} -t "$pkgdir/usr/share/crownos/browser-extension"
   # The socket unit stays out until crown-contextd accepts a listener from LISTEN_FDS.
   install -Dm644 packaging/systemd/crown-contextd.service -t "$pkgdir/usr/lib/systemd/user"
 

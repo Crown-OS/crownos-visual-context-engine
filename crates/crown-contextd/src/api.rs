@@ -16,6 +16,7 @@ use crownos_config::schema::Scope;
 use crownos_ipc::{Caller, RemoteError, Server};
 
 use crate::access::{CallerScopes, Grants, redact_context};
+use crate::browser::BrowserReports;
 use crate::pipeline::Outgoing;
 use crate::shared::Shared;
 
@@ -27,6 +28,7 @@ pub(crate) struct Api {
     writes: WriteHandle,
     bridge: Option<BridgeHandle>,
     grants: Grants,
+    browser: BrowserReports,
 }
 
 impl Api {
@@ -36,6 +38,7 @@ impl Api {
         writes: WriteHandle,
         bridge: Option<BridgeHandle>,
         grants: Grants,
+        browser: BrowserReports,
     ) -> Self {
         Self {
             shared,
@@ -43,6 +46,7 @@ impl Api {
             writes,
             bridge,
             grants,
+            browser,
         }
     }
 
@@ -439,12 +443,26 @@ impl PeerHandler for Api {
 
     fn report_browser(
         &mut self,
-        _caller: Caller<'_>,
-        _report: context_protocol::BrowserReport,
+        caller: Caller<'_>,
+        report: context_protocol::BrowserReport,
     ) -> Result<(), RemoteError> {
-        Err(RemoteError::new(
-            RemoteError::UNKNOWN_METHOD,
-            "browser reports are not taken yet",
-        ))
+        let key = self.grants.key_of(caller);
+        if !crate::browser::may_report(&self.grants, key.as_ref()) {
+            let actor = key.map_or_else(|| "unknown".to_owned(), |key| key.to_string());
+            self.audit(
+                &actor,
+                "refused",
+                "report_browser: not the browser host".to_owned(),
+            );
+            return Err(RemoteError::new(
+                RemoteError::UNAUTHORIZED,
+                "only crown-context-browser may report",
+            ));
+        }
+        let mut shared = self
+            .shared
+            .lock()
+            .map_err(|_| RemoteError::new(RemoteError::HANDLER, "engine state poisoned"))?;
+        self.browser.take(&mut shared, &report)
     }
 }

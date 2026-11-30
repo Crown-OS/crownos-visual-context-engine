@@ -67,7 +67,7 @@ impl CaptureOutput {
                 source,
                 lines,
                 ..
-            } => (
+            } if !lines.is_empty() => (
                 window,
                 Output::Text {
                     source: *source,

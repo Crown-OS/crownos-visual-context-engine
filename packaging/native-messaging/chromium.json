@@ -1,0 +1,7 @@
+{
+  "name": "org.crownos.context",
+  "description": "CrownOS visual context engine: the tab that the user sees",
+  "path": "/usr/bin/crown-context-browser",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://djojdngopnfmdlbgdgalecbmdnbjhpaf/"]
+}

@@ -16,7 +16,7 @@ mod page_kind;
 mod segmenter;
 mod working_memory;
 
-pub use classifier::classify;
+pub use classifier::{classify, is_browser};
 pub use correlator::{Correlator, Trigger};
 pub use doc_key::{canonical_url, derive_doc_key, git_root, normalize_title, terminal_directory};
 pub use engine::{Engine, EngineEvent};

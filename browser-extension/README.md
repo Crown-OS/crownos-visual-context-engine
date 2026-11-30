@@ -90,8 +90,15 @@ and no query string.
 
 ## Install on CrownOS
 
-The package installs the native host and its manifests for all browsers. The extension itself
-comes in one of these ways:
+The package installs the native host and its manifests:
+
+- `/etc/chromium/native-messaging-hosts/org.crownos.context.json` for Chromium and Brave
+- `/etc/opt/chrome/native-messaging-hosts/org.crownos.context.json` for Chrome and Brave
+- `/usr/lib/mozilla/native-messaging-hosts/org.crownos.context.json` for Firefox
+
+Brave has no host folder of its own under `/etc`: its binary reads the Chromium and the Chrome
+folders. The package also puts the extension files in `/usr/share/crownos/browser-extension`,
+so that you can load them unpacked. The extension itself comes in one of these ways:
 
 - **Stores.** Publish the extension in the Chrome Web Store and on addons.mozilla.org. The
   store gives the Chromium id, so the Chromium host manifest must then name the store id.
