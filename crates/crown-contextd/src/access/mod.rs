@@ -6,6 +6,7 @@ mod consent_dialog;
 mod first_use;
 mod parked;
 mod redaction;
+mod shell_hook;
 
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -25,6 +26,7 @@ pub(crate) use consent_dialog::AccessAnswer;
 pub(crate) use first_use::{answer_parked, park_or_refuse};
 pub(crate) use parked::Parked;
 pub(crate) use redaction::redact_context;
+pub(crate) use shell_hook::is_shell_hook;
 
 /// The grants, shared by the request handler and the event sender, and
 /// replaced when the file changes.

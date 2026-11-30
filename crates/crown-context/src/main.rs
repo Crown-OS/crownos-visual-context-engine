@@ -15,6 +15,8 @@ use context_protocol::{
 use crate::util::time::{clock, duration_text};
 
 const REPLY_TIMEOUT: Option<Duration> = Some(Duration::from_secs(10));
+/// The hook runs in the background of the shell. It stops soon when the engine is slow.
+const HOOK_REPLY_TIMEOUT: Option<Duration> = Some(Duration::from_secs(1));
 
 #[derive(Debug, Parser)]
 #[command(name = "crown-context", about, version)]
@@ -307,12 +309,13 @@ fn report_command(exit_code: i32, duration_ms: u64, directory: &str, line: &str)
     let Ok(mut client) = Client::connect() else {
         return Ok(());
     };
-    client.report_command(CommandReport {
+    let pending = client.report_command(CommandReport {
         head,
         directory: directory.to_owned(),
         exit_code,
         duration_ms,
     })?;
+    let _ = client.wait(pending, HOOK_REPLY_TIMEOUT);
     Ok(())
 }
 

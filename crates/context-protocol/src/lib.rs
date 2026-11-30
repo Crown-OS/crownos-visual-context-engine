@@ -45,8 +45,9 @@ crownos_ipc::protocol! {
         /// Observe again.
         notify resume();
         /// A shell command finished. Only the shell hook, `crown-context shell-hook`, may
-        /// send it.
-        notify report_command(report: CommandReport);
+        /// send it. It is a call, so the hook stays alive until contextd has read which
+        /// program sent the report.
+        fn report_command(report: CommandReport);
         /// The `count` most likely next actions of the user, most likely first. It needs the
         /// Metadata scope.
         fn predict_next(count: u32) -> Vec<PredictedAction>;
