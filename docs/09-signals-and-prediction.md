@@ -470,3 +470,33 @@ Dependencies outside this repo:
 2. **Spikes to run in a nested crownpositor:** Zed and JetBrains AT-SPI, Chromium `DocURL` per version, ghostty and Alacritty query APIs, Slack, Discord and Gmail title formats, whether Smithay shows the paste target of a client-to-client offer.
 3. **Model licences:** Ferret-UI Lite, UI-TARS-2 and grounders built on Qwen2.5-VL-3B (Qwen Research licence) before any of them is chosen.
 4. **sqlite-vec:** benchmark bit + int8 rescore on the target hardware.
+
+---
+
+## 30. Implementation status (2026-11-30)
+
+Branch `signals-research` of this repo. Each milestone is one or more commits.
+
+| Milestone | State | Notes |
+|---|---|---|
+| V0 Fixes | Done | B1–B7. B10 was wrong: retention already worked (99bc3c6). B8 and B9 are fixed in crownpositor branch `context-v3` |
+| V1 Redaction | Done | Lines keep their words without the value; names only in key files; private key blocks go whole |
+| V2 Agent separation | Done | Windows on `AGENT-*` and `HEADLESS-1` give no segment, text or action; window events stay in the log |
+| V3 Actions | Done | Action ring, `actions` table, shell hook (fish on by default), `DocKey::File`, protocol v3 interactions with origin, agent tasks |
+| V3b Tree reader and key names | Partly | Control and field lines, names-only key file reader. Not done: one snapshot builder shared with computer use (that repo is on the agent workspace branch now), the VS Code spike |
+| V3c Browser extension | Done | Extension, native host, page kinds. Not done: a Firefox smoke test, store publishing |
+| V4 Prediction | Done | `context-predict` (ppm-mix, PrefixSpan with closure), `predict_next`, snapshot and restore, nightly consolidation |
+| V5 Memories | Partly | Entities, facts, preferences, notes, procedures. Not done: GLiNER2 or small-model extraction, fuzzy entity matching |
+| V6 Retrieval and pack | Done | `context_pack` with trust labels and a token budget, embedding of closed segments, related memories by RRF. Vectors are searched in Rust (`context-vectors`), not with sqlite-vec |
+| V7 Shared redaction | Done | `crownos-redact` and the vault matcher before storage |
+
+Merge order (each library on `main` before what uses it):
+1. crownos-protocols `context-v3`, after the agent workspace branch merges, rebased on it.
+2. crownpositor `context-v3`.
+3. crownos-secrets-manager `redact`.
+4. This repo, `signals-research`.
+
+Deviations from the design in this file:
+- **Vector search.** §25.2 proposed sqlite-vec. A Hamming scan over 256-bit codes in memory, with int8 rescoring from the store, is fast enough at 10⁵ segments and needs no C extension in the SQLCipher build.
+- **The vault matcher when locked.** §27.1 rule 6 and Suja plan §2.10 say fail closed. That rule is for what goes to agents. Before storage, the engine uses the vault when it is unlocked and the detectors always, so it keeps observing while the vault is locked.
+- **ppm-mix.** The context-predict crate documents the changes to §24.3: no inherited mass in Space-Saving slots, an escape prior for long contexts, sampled calibration.

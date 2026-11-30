@@ -199,3 +199,18 @@ The methods are tasks of the task layer ([04 §10.4](04-inference.md#104-model-l
 | crownos-settings | New **Privacy** group: *Screen context* (enable, exclusions, private titles, retention, pause hotkey) and *App access* (grants per app, scope toggles, revoke, audit) |
 | crownos-computer-use | Move `atspi` from 0.29 to 0.30, so both share one cache design |
 | crownos-pkgbuilds | `crownos-visual-context` (+ `-cuda`, `-vulkan`, `-rocm` ggml modules). aarch64 builds and `onnxruntime-crownos-qnn` are a future track |
+
+## 13.7 Additions of 2026-11-30 (docs/09)
+
+Each request is new, so no client depends on its place. Selectors come from the method name and signature.
+
+| Request | Scope | What it does |
+|---|---|---|
+| `predict_next(count) -> Vec<PredictedAction>` | Metadata | The likely next actions, most likely first: `action` (`run_in_terminal(git push)`), `kind`, calibrated `probability`, and the `source` expert |
+| `context_pack(budget_tokens) -> ContextPack` | Metadata; screen text and titles need Text | Current context, project root, screen states of the last 5 min, 5 predictions, the actions of the last 15 min, project facts, preferences, the focused window's newest redacted lines and related memories. Each item has a `Trust` label: `Trusted`, `UntrustedScreen` or `DerivedUntrusted`. `truncated` says when the budget cut something |
+| `remember(assertion)` | MemoryWrite | `kind: Preference`: `key` is the suggested action, `value` is `picked`, `dismissed`, `ignored` or `cancelled`, and `project` is the pack's `project` (or `None` for the whole desktop). `kind: Note`: a fact about `project`, with secrets redacted |
+| `notify report_command(CommandReport)` | only `/usr/bin/crown-context` | The shell hook: `head` (`cargo test`), `directory`, `exit_code`, `duration_ms` |
+| `report_browser(BrowserReport)` | only `/usr/bin/crown-context-browser` | The browser extension: URL without its query, title, incognito, focused field kind and page signals |
+
+The compositor side is `crownos_context_v1` version 3: the `interaction(kind, detail, origin)`, `injected_activity` and `task` events (crownos-protocols branch `context-v3`).
+

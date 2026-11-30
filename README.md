@@ -24,7 +24,11 @@ privacy, performance, API and the phased plan. This README is the map of the cod
 | `crates/context-shm` | 3 | Sealed read-only memfds for images |
 | `crates/crown-context-inferd` | 3 | The model worker (`crownos-visual-context-infer`) |
 | `crates/crown-contextd` | 1–5 | The daemon |
-| `crates/crown-context` | 1–5 | The CLI: `status`, `tail`, `timeline`, `search`, `forget`, `pause` |
+| `crates/crown-context` | 1–5 | The CLI: `status`, `tail`, `timeline`, `search`, `forget`, `pause`, `predict`, `pack`, and `shell-hook` for the shell hook |
+| `crates/context-semantic` | 6 | Entities and facts learned from closed segments by deterministic rules |
+| `crates/context-predict` | 6 | The action vocabulary's next-action model (ppm-mix), procedure mining and its evaluator |
+| `crates/context-vectors` | 7 | Bit and int8 vector codes, the Hamming scan with int8 rescoring, and rank fusion |
+| `crates/crown-context-browser` | 9 | The native messaging host of the CrownOS browser extension (`browser-extension/`) |
 | `eval` | 0 | Synthetic traces of a working day, from a seed |
 
 ```sh
