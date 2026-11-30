@@ -436,4 +436,15 @@ impl PeerHandler for Api {
         }
         self.audit(&scopes.actor(), "resume", String::new());
     }
+
+    fn report_browser(
+        &mut self,
+        _caller: Caller<'_>,
+        _report: context_protocol::BrowserReport,
+    ) -> Result<(), RemoteError> {
+        Err(RemoteError::new(
+            RemoteError::UNKNOWN_METHOD,
+            "browser reports are not taken yet",
+        ))
+    }
 }

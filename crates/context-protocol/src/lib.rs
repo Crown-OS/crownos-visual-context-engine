@@ -2,9 +2,11 @@
 //! the Inspector ask the engine, and what it tells them. Postcard is positional, so fields are
 //! only ever appended; a breaking change renames the service.
 
+mod browser;
 mod inference_types;
 mod types;
 
+pub use browser::*;
 pub use inference_types::*;
 pub use types::*;
 
@@ -41,6 +43,8 @@ crownos_ipc::protocol! {
         event SegmentClosed { segment: SegmentView };
         /// Observation started or stopped.
         event CaptureStateChanged { state: CaptureState };
+        /// What the browser extension saw in the focused tab. Only `crown-context-browser` may send it.
+        fn report_browser(report: BrowserReport);
     }
 
     /// The inference worker, v1: tasks by name, models chosen inside. Each image comes as

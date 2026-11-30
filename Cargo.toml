@@ -17,6 +17,7 @@ members = [
     "crates/crown-context-inferd",
     "crates/crown-contextd",
     "crates/crown-context",
+    "crates/crown-context-browser",
     "eval",
     "eval/a11y-cost",
 ]
