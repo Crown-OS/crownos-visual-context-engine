@@ -23,6 +23,15 @@ use crate::pipeline::Outgoing;
 use crate::shared::Shared;
 
 const MAX_RESULTS: u32 = 200;
+const DESKTOP_CONTEXT: &str = "desktop";
+
+/// The context a preference is kept in: the project, or the whole desktop.
+fn preference_context(project: Option<&str>) -> String {
+    project.map_or_else(
+        || DESKTOP_CONTEXT.to_owned(),
+        |project| format!("project:{project}"),
+    )
+}
 /// The program that the shell hook runs; only it may report commands.
 const SHELL_HOOK_PROGRAM: &str = "/usr/bin/crown-context";
 const MAX_COMMAND_HEAD: usize = 80;
@@ -381,6 +390,11 @@ impl PeerHandler for Api {
         })
     }
 
+    /// Two kinds of assertion are stored:
+    /// - `Preference`: what happened to a suggestion. `key` is the suggested action, `value` is
+    ///   `picked`, `dismissed`, `ignored` or `cancelled`, and `project` is the context, or the
+    ///   whole desktop when it is `None`.
+    /// - `Note`: a fact about `project`, with `value` as its text, after secret redaction.
     fn remember(
         &mut self,
         caller: Caller<'_>,
@@ -395,10 +409,48 @@ impl PeerHandler for Api {
                 assertion.kind, assertion.key, assertion.source
             ),
         );
-        Err(RemoteError::new(
-            RemoteError::HANDLER,
-            "remember stores nothing yet",
-        ))
+        let now = Timestamp::now();
+        match assertion.kind {
+            MemoryKind::Preference => {
+                let outcome = context_store::SuggestionOutcome::parse(&assertion.value)
+                    .ok_or_else(|| {
+                        RemoteError::new(
+                            RemoteError::HANDLER,
+                            "a preference value is picked, dismissed, ignored or cancelled",
+                        )
+                    })?;
+                self.writes
+                    .send(Write::SuggestionOutcome {
+                        action: assertion.key,
+                        context_key: preference_context(assertion.project.as_deref()),
+                        outcome,
+                        t: now,
+                    })
+                    .map_err(|error| store_error(&error))?;
+                Ok(MemoryRef {
+                    kind: MemoryKind::Preference,
+                    id: 0,
+                })
+            }
+            MemoryKind::Note => {
+                let project = assertion.project.ok_or_else(|| {
+                    RemoteError::new(RemoteError::HANDLER, "a note needs a project")
+                })?;
+                let text = context_policy::redact_secrets(&assertion.value).into_owned();
+                let id = self
+                    .writes
+                    .note(project, text, now)
+                    .map_err(|error| store_error(&error))?;
+                Ok(MemoryRef {
+                    kind: MemoryKind::Fact,
+                    id: id.unsigned_abs(),
+                })
+            }
+            _ => Err(RemoteError::new(
+                RemoteError::HANDLER,
+                "remember stores preferences and notes",
+            )),
+        }
     }
 
     fn forget(

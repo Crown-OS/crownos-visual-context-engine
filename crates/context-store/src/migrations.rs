@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::store::StoreError;
 
-const MIGRATIONS: &[&str] = &[V1];
+const MIGRATIONS: &[&str] = &[V1, V2];
 
 const V1: &str = r#"
 CREATE TABLE apps(
@@ -208,6 +208,53 @@ CREATE TABLE audit(
     previous_hash TEXT NOT NULL,
     hash TEXT NOT NULL
 ) STRICT;
+"#;
+
+/// The memories that suggestions need: the user's actions as symbols, the procedures mined
+/// from them, the preferences learned from picked and dismissed suggestions, and the snapshot of
+/// the next-action model. Typing is never stored here, only closed action symbols.
+const V2: &str = r#"
+CREATE TABLE actions(
+    id INTEGER PRIMARY KEY,
+    t INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    app_id INTEGER REFERENCES apps(id),
+    project TEXT
+) STRICT;
+CREATE INDEX actions_t ON actions(t);
+
+CREATE TABLE procedures(
+    id INTEGER PRIMARY KEY,
+    steps TEXT NOT NULL UNIQUE,
+    support INTEGER NOT NULL,
+    days INTEGER NOT NULL,
+    confidence REAL NOT NULL,
+    state TEXT NOT NULL DEFAULT 'candidate',
+    name TEXT,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE preferences(
+    id INTEGER PRIMARY KEY,
+    action TEXT NOT NULL,
+    context_key TEXT NOT NULL,
+    alpha REAL NOT NULL,
+    beta REAL NOT NULL,
+    dismissals INTEGER NOT NULL DEFAULT 0,
+    hidden_until INTEGER,
+    updated INTEGER NOT NULL,
+    UNIQUE(action, context_key)
+) STRICT;
+
+CREATE TABLE predictor(
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    snapshot BLOB NOT NULL,
+    t INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX entities_kind_name ON entities(kind, name);
+CREATE INDEX mentions_entity ON mentions(entity_id);
 "#;
 
 /// Brings `connection` to the current schema.

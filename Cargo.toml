@@ -6,6 +6,7 @@ members = [
     "crates/context-policy",
     "crates/context-collect",
     "crates/context-store",
+    "crates/context-semantic",
     "crates/context-engine",
     "crates/context-capture",
     "crates/context-infer",
@@ -33,6 +34,7 @@ repository = "https://github.com/crown-os/crownos-visual-context-engine"
 context-core = { path = "crates/context-core" }
 context-protocol = { path = "crates/context-protocol" }
 context-policy = { path = "crates/context-policy" }
+context-semantic = { path = "crates/context-semantic" }
 context-collect = { path = "crates/context-collect" }
 context-store = { path = "crates/context-store" }
 context-engine = { path = "crates/context-engine" }

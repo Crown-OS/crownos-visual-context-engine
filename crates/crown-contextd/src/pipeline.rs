@@ -352,7 +352,8 @@ impl Worker {
             }
             EngineEvent::Segment(SegmentEvent::Closed(segment)) => {
                 let view = SegmentView::from(&segment);
-                let _ = self.writes.send(Write::Segment(Box::new(segment)));
+                let _ = self.writes.send(Write::Segment(Box::new(segment.clone())));
+                let _ = self.writes.send(Write::Learn(Box::new(segment)));
                 let _ = self.events.send(Outgoing::Segment(view));
             }
             EngineEvent::Segment(SegmentEvent::Transition { .. }) => {}

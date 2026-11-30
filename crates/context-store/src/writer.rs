@@ -7,6 +7,11 @@ use std::time::{Duration, Instant};
 
 use context_core::{Episode, FrameRecord, Observation, Segment, SegmentId, TimeRange, Timestamp};
 
+use context_semantic::{EntityKind, EntityName};
+
+use crate::memory::{
+    self, actions::ActionRow, preferences::SuggestionOutcome, procedures::ProcedureRow,
+};
 use crate::queries::{self, ForgetOutcome, TextLine};
 use crate::store::{Store, StoreError};
 
@@ -57,6 +62,29 @@ pub enum Write {
         app_key: Option<String>,
         reply: mpsc::Sender<Result<ForgetOutcome, String>>,
     },
+    /// Learns entities and facts from a segment that closed; send it after the segment.
+    Learn(Box<Segment>),
+    Action {
+        row: ActionRow,
+        app_key: Option<String>,
+    },
+    SuggestionOutcome {
+        action: String,
+        context_key: String,
+        outcome: SuggestionOutcome,
+        t: Timestamp,
+    },
+    Note {
+        project: String,
+        text: String,
+        t: Timestamp,
+        reply: mpsc::Sender<Result<i64, String>>,
+    },
+    Procedures(Vec<ProcedureRow>),
+    Predictor {
+        snapshot: Vec<u8>,
+        t: Timestamp,
+    },
     /// Commits what is queued and answers once it is durable.
     Flush(mpsc::Sender<()>),
 }
@@ -83,6 +111,25 @@ impl WriteHandle {
         let (reply, done) = mpsc::channel();
         self.send(Write::Flush(reply))?;
         done.recv().map_err(|_| StoreError::WriterGone)
+    }
+
+    /// Stores a note about `project` and waits for its fact id.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the writer is gone or the note is not stored.
+    pub fn note(&self, project: String, text: String, t: Timestamp) -> Result<i64, StoreError> {
+        let (reply, answer) = mpsc::channel();
+        self.send(Write::Note {
+            project,
+            text,
+            t,
+            reply,
+        })?;
+        answer
+            .recv()
+            .map_err(|_| StoreError::WriterGone)?
+            .map_err(StoreError::Forget)
     }
 
     /// Forgets a range and waits for the counts.
@@ -162,7 +209,10 @@ fn run(mut store: Store, receiver: &Receiver<Write>) {
         let deadline = Instant::now() + COALESCE;
         let mut flushes = Vec::new();
         loop {
-            if matches!(batch.last(), Some(Write::Flush(_) | Write::Forget { .. })) {
+            if matches!(
+                batch.last(),
+                Some(Write::Flush(_) | Write::Forget { .. } | Write::Note { .. })
+            ) {
                 break;
             }
             match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
@@ -187,6 +237,7 @@ fn apply(
     let connection = store.connection_mut();
     let transaction = connection.transaction()?;
     let mut forgets = Vec::new();
+    let mut notes = Vec::new();
     for write in batch {
         match write {
             Write::App {
@@ -228,11 +279,48 @@ fn apply(
                 let outcome = queries::forget(&transaction, range, app_key.as_deref());
                 forgets.push((reply, outcome));
             }
+            Write::Learn(segment) => {
+                memory::semantic::learn_from_segment(&transaction, &segment)?;
+            }
+            Write::Action { row, app_key } => {
+                memory::actions::insert_action(&transaction, &row, app_key.as_deref())?;
+            }
+            Write::SuggestionOutcome {
+                action,
+                context_key,
+                outcome,
+                t,
+            } => memory::preferences::record_outcome(
+                &transaction,
+                &action,
+                &context_key,
+                outcome,
+                t,
+            )?,
+            Write::Note {
+                project,
+                text,
+                t,
+                reply,
+            } => {
+                let project = EntityName::new(EntityKind::Project, project);
+                let outcome = memory::semantic::note(&transaction, &project, &text, t);
+                notes.push((reply, outcome));
+            }
+            Write::Procedures(procedures) => {
+                memory::procedures::upsert_procedures(&transaction, &procedures)?;
+            }
+            Write::Predictor { snapshot, t } => {
+                memory::predictor::save_predictor(&transaction, &snapshot, t)?;
+            }
             Write::Flush(reply) => flushes.push(reply),
         }
     }
     transaction.commit()?;
     for (reply, outcome) in forgets {
+        let _ = reply.send(outcome.map_err(|error| error.to_string()));
+    }
+    for (reply, outcome) in notes {
         let _ = reply.send(outcome.map_err(|error| error.to_string()));
     }
     Ok(())

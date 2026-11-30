@@ -280,6 +280,10 @@ impl Engine {
             },
             cwd: match &doc_key {
                 context_core::DocKey::Directory(dir) => Some(dir.clone()),
+                context_core::DocKey::File(path) => std::path::Path::new(path)
+                    .parent()
+                    .and_then(crate::doc_key::git_root)
+                    .map(|root| root.to_string_lossy().into_owned()),
                 _ => None,
             },
         })

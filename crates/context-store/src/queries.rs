@@ -48,6 +48,7 @@ pub struct ResumePoint {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ForgetOutcome {
+    pub actions: u64,
     pub events: u64,
     pub segments: u64,
     pub text_lines: u64,
@@ -73,7 +74,7 @@ pub(crate) fn upsert_app(
     )
 }
 
-fn app_id_of(connection: &Connection, app_key: &str) -> Result<Option<i64>, StoreError> {
+pub(crate) fn app_id_of(connection: &Connection, app_key: &str) -> Result<Option<i64>, StoreError> {
     Ok(connection
         .query_row("SELECT id FROM apps WHERE app_key = ?1", [app_key], |row| {
             row.get(0)
@@ -438,7 +439,7 @@ const fn trigger_name(trigger: Trigger) -> &'static str {
     }
 }
 
-const fn source_name(source: TextSource) -> &'static str {
+pub(crate) const fn source_name(source: TextSource) -> &'static str {
     match source {
         TextSource::CrownUi => "crownui",
         TextSource::Accessibility => "a11y",
@@ -541,6 +542,7 @@ pub(crate) fn forget(
     for id in &segment_ids {
         outcome.segments += connection.execute("DELETE FROM segments WHERE id = ?1", [id])? as u64;
     }
+    outcome.actions += crate::memory::actions::forget_actions(connection, range, app_id)?;
     outcome.events += connection.execute(
         "DELETE FROM events WHERE t_start < ?2 AND t_end > ?1 AND (?3 IS NULL OR app_id = ?3)",
         params![range.start.0, range.end.0, app_id],
@@ -633,6 +635,11 @@ pub(crate) fn count(connection: &Connection, table: &str) -> Result<u64, StoreEr
         "text_lines",
         "frames",
         "audit",
+        "actions",
+        "entities",
+        "facts",
+        "preferences",
+        "procedures",
     ];
     if !allowed.contains(&table) {
         return Ok(0);

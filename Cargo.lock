@@ -693,6 +693,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "context-semantic"
+version = "0.1.0"
+dependencies = [
+ "context-core",
+ "regex",
+ "serde",
+]
+
+[[package]]
 name = "context-shm"
 version = "0.1.0"
 dependencies = [
@@ -705,6 +714,7 @@ name = "context-store"
 version = "0.1.0"
 dependencies = [
  "context-core",
+ "context-semantic",
  "getrandom 0.3.4",
  "rusqlite",
  "serde",

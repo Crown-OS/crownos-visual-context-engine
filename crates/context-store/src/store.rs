@@ -181,6 +181,51 @@ impl Store {
         queries::load_working_memory(&self.connection)
     }
 
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn actions_between(&self, range: TimeRange) -> Result<Vec<crate::ActionRow>, StoreError> {
+        crate::memory::actions::actions_between(&self.connection, range)
+    }
+
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn preferences_in(
+        &self,
+        context_key: &str,
+        now: Timestamp,
+    ) -> Result<Vec<(String, crate::Preference)>, StoreError> {
+        crate::memory::preferences::preferences_in(&self.connection, context_key, now)
+    }
+
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn procedures(&self) -> Result<Vec<crate::ProcedureRow>, StoreError> {
+        crate::memory::procedures::procedures(&self.connection)
+    }
+
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn load_predictor(&self) -> Result<Option<Vec<u8>>, StoreError> {
+        crate::memory::predictor::load_predictor(&self.connection)
+    }
+
+    /// The live facts about `subject`, most sure first.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn facts_about(
+        &self,
+        subject: &context_semantic::EntityName,
+        limit: u32,
+    ) -> Result<Vec<crate::FactRow>, StoreError> {
+        crate::memory::semantic::facts_about(&self.connection, subject, limit)
+    }
+
     /// Rows in one of the engine's tables, for status and tests.
     ///
     /// # Errors

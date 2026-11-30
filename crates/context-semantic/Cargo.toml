@@ -1,0 +1,16 @@
+[package]
+name = "context-semantic"
+description = "Entities and facts that the context engine learns from closed segments, by deterministic rules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+context-core = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+
+[lints]
+workspace = true
