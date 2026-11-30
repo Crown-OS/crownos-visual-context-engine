@@ -8,7 +8,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use context_protocol::context::{Client, ContextChanged, Event, SegmentClosed};
 use context_protocol::{
-    ForgetRequest, Granularity, Redaction, ResultKind, SearchQuery, TimeSelector, TimelineQuery,
+    CommandReport, ForgetRequest, Granularity, Redaction, ResultKind, SearchQuery, TimeSelector,
+    TimelineQuery,
 };
 
 use crate::util::time::{clock, duration_text};
@@ -68,6 +69,20 @@ enum Command {
     },
     /// Observe again.
     Resume,
+    /// Report a finished shell command. The CrownOS shell hook calls this after each command;
+    /// only the program and its subcommand leave this process.
+    #[command(hide = true)]
+    ShellHook {
+        #[arg(long)]
+        exit: i32,
+        #[arg(long)]
+        duration_ms: u64,
+        #[arg(long)]
+        cwd: String,
+        /// The command line as the shell saw it.
+        #[arg(last = true)]
+        line: Vec<String>,
+    },
 }
 
 fn connect() -> Result<Client> {
@@ -76,6 +91,15 @@ fn connect() -> Result<Client> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Command::ShellHook {
+        exit,
+        duration_ms,
+        cwd,
+        line,
+    } = &cli.command
+    {
+        return report_command(*exit, *duration_ms, cwd, &line.join(" "));
+    }
     let mut client = connect()?;
     match cli.command {
         Command::Status => {
@@ -237,7 +261,26 @@ fn main() -> Result<()> {
         }
         Command::Pause { seconds } => client.pause(seconds)?,
         Command::Resume => client.resume()?,
+        Command::ShellHook { .. } => {}
     }
+    Ok(())
+}
+
+/// Sends the head of `line` and nothing else. A line the policy keeps nothing of, or an engine
+/// that is not running, is not an error: the shell must never show one.
+fn report_command(exit_code: i32, duration_ms: u64, directory: &str, line: &str) -> Result<()> {
+    let Some(head) = context_policy::command_head(line) else {
+        return Ok(());
+    };
+    let Ok(mut client) = Client::connect() else {
+        return Ok(());
+    };
+    client.report_command(CommandReport {
+        head,
+        directory: directory.to_owned(),
+        exit_code,
+        duration_ms,
+    })?;
     Ok(())
 }
 

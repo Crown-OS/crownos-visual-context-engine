@@ -13,7 +13,7 @@ pub use ids::{
     EntityId, EpisodeId, EventId, FactId, FrameId, MemoryKind, MemoryRef, ProjectId, SegmentId,
 };
 pub use observation::{
-    FrameRecord, InputCounts, Observation, ObservationKind, PauseOrigin, SelectionKind,
+    CommandRun, FrameRecord, InputCounts, Observation, ObservationKind, PauseOrigin, SelectionKind,
     SessionState, TextSource, Trigger,
 };
 pub use segment::{

@@ -195,6 +195,14 @@ impl Grants {
         self.of_key(self.key_of(caller))
     }
 
+    /// Whether the caller is the host program at `path`, such as a reporter that CrownOS ships.
+    pub(crate) fn is_program(&self, caller: Caller<'_>, path: &str) -> bool {
+        matches!(
+            self.key_of(caller),
+            Some(AppKey::HostExecutable { path: program }) if program == std::path::Path::new(path)
+        )
+    }
+
     /// The key of a caller, worked out on its first request and kept.
     pub(crate) fn key_of(&self, caller: Caller<'_>) -> Option<AppKey> {
         if let Some(key) = self

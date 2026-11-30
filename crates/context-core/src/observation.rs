@@ -99,6 +99,24 @@ pub enum ObservationKind {
     },
     /// A capture was analysed and its pixels deleted.
     Frame(FrameRecord),
+    /// A shell command finished, as the shell hook reports it.
+    Command(CommandRun),
+}
+
+/// What is kept of one shell command: its head, never its arguments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandRun {
+    /// The program and its subcommand, such as `cargo test`.
+    pub head: String,
+    pub directory: String,
+    pub exit_code: i32,
+    pub duration: Micros,
+}
+
+impl CommandRun {
+    pub const fn succeeded(&self) -> bool {
+        self.exit_code == 0
+    }
 }
 
 /// What is kept of one capture: numbers only, never an image or a path to one.
@@ -140,7 +158,8 @@ impl Observation {
             | ObservationKind::Selection { window, .. } => window.as_ref(),
             ObservationKind::Session(_)
             | ObservationKind::Paused { .. }
-            | ObservationKind::Notification { .. } => None,
+            | ObservationKind::Notification { .. }
+            | ObservationKind::Command(_) => None,
         }
     }
 }

@@ -6,9 +6,9 @@ mod access;
 mod accessibility_host;
 mod agent_windows;
 mod api;
+mod api_inlet;
 mod capture;
 mod capture_output;
-mod engine_pause;
 mod key_names;
 mod local_sensitivity;
 mod logging;
@@ -150,7 +150,7 @@ async fn main() -> Result<()> {
     } else {
         None
     };
-    let engine_pause = engine_pause::EnginePause::new(Arc::clone(&shared), outlet.clone());
+    let api_inlet = api_inlet::ApiInlet::new(Arc::clone(&shared), outlet.clone());
     let bridge = match &cli.replay {
         Some(path) => {
             let text = std::fs::read_to_string(path)
@@ -200,7 +200,7 @@ async fn main() -> Result<()> {
         writer.handle(),
         bridge,
         grants.clone(),
-        engine_pause,
+        api_inlet,
     ));
     let parked = RefCell::new(Parked::default());
     let mut outbox = outbox;

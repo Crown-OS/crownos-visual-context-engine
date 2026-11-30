@@ -1,5 +1,5 @@
-//! Pause and resume asked for through the API. They go to the pipeline as observations, so the
-//! segment that a pause closes is written like any other, and a timed pause ends by itself.
+//! What the API hands to the pipeline: pauses, resumes and reports, as observations. A pause
+//! goes through the pipeline, so the segment it closes is written, and a timed pause ends by itself.
 
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
@@ -10,12 +10,12 @@ use context_core::{Observation, ObservationKind, PauseOrigin, Timestamp};
 use crate::shared::Shared;
 
 #[derive(Debug, Clone)]
-pub(crate) struct EnginePause {
+pub(crate) struct ApiInlet {
     shared: Arc<Mutex<Shared>>,
     observations: SyncSender<Observation>,
 }
 
-impl EnginePause {
+impl ApiInlet {
     pub(crate) const fn new(
         shared: Arc<Mutex<Shared>>,
         observations: SyncSender<Observation>,
@@ -82,6 +82,13 @@ impl EnginePause {
         self.announce(false);
     }
 
+    /// Hands an observation that the API received to the pipeline.
+    pub(crate) fn observe(&self, observation: Observation) {
+        if self.observations.try_send(observation).is_err() {
+            tracing::warn!("the pipeline is full or gone; an API observation is dropped");
+        }
+    }
+
     fn announce(&self, paused: bool) {
         let observation = Observation::new(
             Timestamp::now(),
@@ -103,11 +110,11 @@ mod tests {
 
     use super::*;
 
-    fn pause_with_queue() -> (EnginePause, mpsc::Receiver<Observation>, Arc<Mutex<Shared>>) {
+    fn pause_with_queue() -> (ApiInlet, mpsc::Receiver<Observation>, Arc<Mutex<Shared>>) {
         let shared = Arc::new(Mutex::new(Shared::new(true)));
         let (outlet, observations) = mpsc::sync_channel(8);
         (
-            EnginePause::new(Arc::clone(&shared), outlet),
+            ApiInlet::new(Arc::clone(&shared), outlet),
             observations,
             shared,
         )

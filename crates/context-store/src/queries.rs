@@ -117,6 +117,7 @@ const fn kind_name(observation: &Observation) -> &'static str {
         Text { .. } => "text",
         Notification { .. } => "notification",
         Frame(_) => "frame",
+        Command(_) => "command",
     }
 }
 

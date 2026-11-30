@@ -42,6 +42,10 @@ package() {
   install -Dm755 "$srcdir"/target/release/{crown-contextd,crown-context} -t "$pkgdir/usr/bin"
   # The socket unit stays out until crown-contextd accepts a listener from LISTEN_FDS.
   install -Dm644 packaging/systemd/crown-contextd.service -t "$pkgdir/usr/lib/systemd/user"
+  # The fish hook is on by default: fish reads vendor_conf.d on its own. bash and zsh users
+  # source their hook from ~/.bashrc or ~/.zshrc.
+  install -Dm644 packaging/shell/crown-context.fish -t "$pkgdir/usr/share/fish/vendor_conf.d"
+  install -Dm644 packaging/shell/crown-context.{bash,zsh} -t "$pkgdir/usr/share/crownos/shell"
 
   install -Dm755 "$srcdir"/target/release/crown-context-inferd -t "$pkgdir/usr/bin"
   install -Dm644 packaging/systemd/crown-context-inferd.{service,socket} -t "$pkgdir/usr/lib/systemd/user"

@@ -4,23 +4,47 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use context_collect::BridgeHandle;
-use context_core::{Micros, Timestamp};
+use context_core::{CommandRun, Micros, Observation, ObservationKind, Timestamp};
 use context_protocol::context::{ContextChanged, PeerHandler, SegmentClosed};
 use context_protocol::{
-    CurrentContext, EpisodeId, EpisodeView, Explanation, ForgetReport, ForgetRequest, Granularity,
-    MemoryAssertion, MemoryKind, MemoryRef, Provenance, ResultKind, SearchHit, SearchQuery,
-    SearchResults, SegmentView, SourceKind, Status, Timeline, TimelineQuery,
+    CommandReport, CurrentContext, EpisodeId, EpisodeView, Explanation, ForgetReport,
+    ForgetRequest, Granularity, MemoryAssertion, MemoryKind, MemoryRef, Provenance, ResultKind,
+    SearchHit, SearchQuery, SearchResults, SegmentView, SourceKind, Status, Timeline,
+    TimelineQuery,
 };
 use context_store::{Store, Write, WriteHandle};
 use crownos_config::schema::Scope;
 use crownos_ipc::{Caller, RemoteError, Server};
 
 use crate::access::{CallerScopes, Grants, redact_context};
-use crate::engine_pause::EnginePause;
+use crate::api_inlet::ApiInlet;
 use crate::pipeline::Outgoing;
 use crate::shared::Shared;
 
 const MAX_RESULTS: u32 = 200;
+/// The program that the shell hook runs; only it may report commands.
+const SHELL_HOOK_PROGRAM: &str = "/usr/bin/crown-context";
+const MAX_COMMAND_HEAD: usize = 80;
+const MAX_DIRECTORY: usize = 4096;
+
+/// A command report as the pipeline takes it, or `None` when it is not what the hook sends: a
+/// head that the policy would not keep as it is, or a directory that is not absolute.
+fn command_run(report: CommandReport) -> Option<CommandRun> {
+    let head_is_clean = report.head.len() <= MAX_COMMAND_HEAD
+        && context_policy::command_head(&report.head).as_deref() == Some(report.head.as_str());
+    let directory_is_path =
+        report.directory.starts_with('/') && report.directory.len() <= MAX_DIRECTORY;
+    (head_is_clean && directory_is_path).then(|| CommandRun {
+        head: report.head,
+        directory: report.directory,
+        exit_code: report.exit_code,
+        duration: Micros(
+            i64::try_from(report.duration_ms)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1_000),
+        ),
+    })
+}
 
 pub(crate) struct Api {
     shared: Arc<Mutex<Shared>>,
@@ -28,7 +52,7 @@ pub(crate) struct Api {
     writes: WriteHandle,
     bridge: Option<BridgeHandle>,
     grants: Grants,
-    pause: EnginePause,
+    inlet: ApiInlet,
 }
 
 impl Api {
@@ -38,7 +62,7 @@ impl Api {
         writes: WriteHandle,
         bridge: Option<BridgeHandle>,
         grants: Grants,
-        pause: EnginePause,
+        inlet: ApiInlet,
     ) -> Self {
         Self {
             shared,
@@ -46,7 +70,7 @@ impl Api {
             writes,
             bridge,
             grants,
-            pause,
+            inlet,
         }
     }
 
@@ -402,7 +426,7 @@ impl PeerHandler for Api {
         let Ok(scopes) = self.authorize(caller, "pause", Some(Scope::Pause)) else {
             return;
         };
-        self.pause.pause(seconds);
+        self.inlet.pause(seconds);
         self.audit(&scopes.actor(), "pause", seconds.to_string());
     }
 
@@ -410,7 +434,54 @@ impl PeerHandler for Api {
         let Ok(scopes) = self.authorize(caller, "resume", Some(Scope::Pause)) else {
             return;
         };
-        self.pause.resume();
+        self.inlet.resume();
         self.audit(&scopes.actor(), "resume", String::new());
+    }
+
+    fn report_command(&mut self, caller: Caller<'_>, report: CommandReport) {
+        if !self.grants.is_program(caller, SHELL_HOOK_PROGRAM) {
+            self.audit(
+                &self.grants.of(caller).actor(),
+                "refused",
+                "report_command: not the shell hook".to_owned(),
+            );
+            return;
+        }
+        if let Some(run) = command_run(report) {
+            self.inlet.observe(Observation::new(
+                Timestamp::now(),
+                ObservationKind::Command(run),
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod command_report_tests {
+    use super::*;
+
+    fn report(head: &str, directory: &str) -> CommandReport {
+        CommandReport {
+            head: head.to_owned(),
+            directory: directory.to_owned(),
+            exit_code: 101,
+            duration_ms: 2_500,
+        }
+    }
+
+    #[test]
+    fn a_clean_head_is_kept() {
+        let run = command_run(report("cargo test", "/home/u/web")).unwrap();
+        assert_eq!(run.head, "cargo test");
+        assert!(!run.succeeded());
+        assert_eq!(run.duration, Micros(2_500_000));
+    }
+
+    #[test]
+    fn a_head_with_arguments_or_a_relative_directory_is_refused() {
+        assert!(command_run(report("curl -H Bearer abc", "/home/u")).is_none());
+        assert!(command_run(report("cargo test", "web")).is_none());
+        assert!(command_run(report(" cargo test", "/home/u")).is_none());
     }
 }
