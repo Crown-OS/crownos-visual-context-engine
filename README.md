@@ -19,7 +19,7 @@ privacy, performance, API and the phased plan. This README is the map of the cod
 | `crates/context-capture` | 2 | Capture triggers, frame processing, OCR and captions |
 | `crates/context-infer` | 3 | Task API, capability traits, `models/registry.ron` and the router |
 | `crates/context-infer-ort` | 3 | ONNX Runtime backend: PP-OCR and text embeddings |
-| `crates/context-infer-llama` | 3 | llama.cpp backend: generation with images and JSON schemas, GGUF embeddings |
+| `crates/context-infer-llama` | 3 | llama.cpp backend through `llama-server` child processes: generation with images and JSON schemas, GGUF embeddings |
 | `crates/context-infer-http` | 3 | OpenAI-compatible client for servers on this machine, the LAN or a cloud |
 | `crates/context-shm` | 3 | Sealed read-only memfds for images |
 | `crates/crown-context-inferd` | 3 | The model worker (`crownos-visual-context-infer`) |
@@ -50,17 +50,13 @@ Sibling CrownOS repositories are path dependencies one directory up.
 
 ## Building
 
-The llama.cpp backend compiles llama.cpp, so a build needs `cmake`, `clang` and a C++
-compiler. The `vulkan` feature of `context-infer-llama` and `crown-context-inferd` also needs
-`vulkan-headers`, `shaderc` (`glslc`) and `spirv-headers`; `cuda` needs the CUDA toolkit.
-ONNX Runtime is not linked: `crown-context-inferd` loads `/usr/lib/libonnxruntime.so` (or
-`$ORT_DYLIB_PATH`) at run time.
+The build does not compile llama.cpp or ONNX Runtime. ONNX Runtime is not linked:
+`crown-context-inferd` loads `/usr/lib/libonnxruntime.so` (or `$ORT_DYLIB_PATH`) at run time.
 
-llama-cpp-sys-2 builds llama.cpp as shared libraries and leaves dangling `lib*.so` links in
-the target directory, on which a later run of its build script panics. Run
-`just clean-llama-links` before a build (`just check` does). The shared CI workflow has no
-pre-build step, so CI cannot run the cleanup: a clean CI checkout builds llama.cpp once, and
-only a second run of its build script in the same target directory meets the links.
-The package installs libllama, libggml and the ggml device
-modules in `/usr/lib/crown-context`, where `crown-context-inferd` looks for them.
+For llama.cpp, `crown-context-inferd` starts one `llama-server` process of the Arch
+`llama-cpp` package for each model that it loads. The server listens on a UNIX socket in a
+private directory and stops when the model unloads. `setpriv --pdeathsig KILL` (util-linux)
+starts it, so it also stops when inferd stops. The ggml device modules are separate packages:
+`ggml-vulkan`, `ggml-cuda` and `ggml-hip`. llama-server loads the modules that are installed.
+To use a different server, set `--llama-server <path>` or `CROWN_CONTEXT_LLAMA_SERVER`.
 

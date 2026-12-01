@@ -9,7 +9,7 @@ Bake-off machine: Ryzen 7 7840HS (XDNA1 NPU), Radeon 780M (Vulkan), RTX 4050 Lap
 ## 10.1 Principles
 
 1. **The model layer is swappable.** `context-infer` defines one trait per modality and a task layer on top. Callers ask for a task, never for a model. To swap a model, edit `registry.ron`. To add a runtime, add a backend crate ([§10.4](#104-model-layer-in-context-infer)) [A].
-2. **Three backends, not five.** `ort` (ONNX Runtime) runs fixed-graph models. llama.cpp (`llama-cpp-2`) runs generative models. One OpenAI-compatible HTTP backend reaches everything else: vendor runtimes (OpenVINO GenAI/OVMS, FastFlowLM/Lemonade, TRT-LLM), a LAN node and cloud APIs. Vendor runtimes are never linked. This keeps closed NPU kernels out of our process and licence [A].
+2. **Three backends, not five.** `ort` (ONNX Runtime) runs fixed-graph models. llama.cpp runs generative models: one `llama-server` child process of the Arch `llama-cpp` package for each loaded model. One OpenAI-compatible HTTP backend reaches everything else: vendor runtimes (OpenVINO GenAI/OVMS, FastFlowLM/Lemonade, TRT-LLM), a LAN node and cloud APIs. Vendor runtimes are never linked. This keeps closed NPU kernels out of our process and licence [A].
 3. **Models are data.** `models/registry.ron` v2 lists models with capability tags and per-runtime artifacts, and maps each task to ranked candidates.
 4. **Cheapest model that meets the quality bar**, measured on our own screen-text and eval corpus, not on leaderboards.
 5. **Frames stay local.** Analysis runs at capture time ([05 §11.6](05-privacy-security.md#116-analyse-then-delete)). A frame goes only to the in-process backends of `crown-context-inferd`. The capture path never uses the HTTP backend, and inferd does not link it [V]. As a second guard, the HTTP backend takes an image only when the server is on loopback [V].
@@ -76,7 +76,7 @@ Reference numbers, all from other hardware:
 |---|---|---|
 | `context-infer` | Types (`RgbImage`, `GenRequest`, `Output::{Text, Json(schema)}`), modality traits, task layer, `registry.ron` v2 loader, router. No runtime dependencies | Forbidden |
 | `context-infer-ort` | `ort` runtime: OCR, embeddings, rerank, ASR. EPs: TensorRT, CUDA, OpenVINO (NPU/GPU), VitisAI, MIGraphX, CPU | Allowed (crate-level lint override) |
-| `context-infer-llama` | llama.cpp runtime: `Generate` (with `mtmd` for vision), GGUF embeddings. Devices: CUDA, Vulkan, ROCm, CPU as dynamically loaded ggml modules | Allowed (crate-level lint override) |
+| `context-infer-llama` | llama.cpp runtime through `llama-server` child processes on UNIX sockets in a private directory: `Generate` (images through `--mmproj`), GGUF embeddings. Devices: CUDA, Vulkan, ROCm, CPU as ggml module packages | Forbidden |
 | `context-infer-http` | OpenAI-compatible client: local sidecars (llama-server, Lemonade/FastFlowLM, OVMS), LAN node (Spark), cloud APIs | Forbidden |
 | `crown-context-inferd` (bin) | crownos-ipc server. Hosts the ort and llama backends. Jobs carry images in memfds. Returns `Busy{retry_after}` under load. Unloads idle models. No network, no DB | — |
 
@@ -104,7 +104,7 @@ pub trait ContextTasks {
 ```
 
 - The tasks are `recognize_text`, `embed_text`, `rerank`, `summarize_segments`, `describe_screen` and `transcribe`. `ui_detect` is a later task (Phase 8). `generate` is a capability trait under the tasks, not a task.
-- The task layer never names a model. The JSON schema of each output comes from its Rust type (`schemars`). Each backend lowers it: GBNF or llguidance in llama.cpp, `response_format` over HTTP.
+- The task layer never names a model. The JSON schema of each output comes from its Rust type (`schemars`). Each backend sends it as a `response_format` JSON schema: llama-server makes a grammar from it, an HTTP server applies its own.
 - Errors: `InferError::{Unavailable, Timeout, Backend, Schema}` (`thiserror`).
 - FFI calls run on a dedicated worker thread per loaded model.
 
@@ -166,9 +166,10 @@ contextd's scheduler does not rank models. For a text-only task it only picks lo
 
 ### Facts that shape the runtime packaging
 
-- `llama-cpp-2` 0.1.161 has a `dynamic-backends` feature. It sets `GGML_BACKEND_DL=ON` and `GGML_CPU_ALL_VARIANTS=ON` and exposes `load_backends_from_path` [V]. The `cuda`, `vulkan` and `rocm` features can be combined [V]. So one inferd binary plus optional `libggml-{cuda,vulkan,rocm,cpu-*}.so` packages is possible. A real CUDA + Vulkan co-build is not tested yet [A].
-- `llama-cpp-2` `mtmd` takes raw RGB (`MtmdBitmap::from_image_data`) and has `json_schema_to_grammar` [V]. Frames need no JPEG or base64 step.
-- `llama-cpp-sys-2` has **no OpenVINO build option** [V]. Intel generative work uses Vulkan or an OVMS/OpenVINO GenAI sidecar.
+- (2026-12-02) inferd does not link llama.cpp any more. The build script of `llama-cpp-sys-2` 0.1.161 panicked on dangling library links that the CI cache leaves in the target directory [V], and each build compiled llama.cpp again. Arch `extra` ships `llama-cpp` 1.0.0 with `llama-server`, and the ggml device modules as separate packages: `ggml-vulkan`, `ggml-cuda`, `ggml-hip`, `ggml-sycl` and `ggml-openvino` [V]. llama-server loads the installed modules at run time, so one package serves every vendor.
+- llama-server listens on a UNIX socket when the host ends in `.sock`. It takes images as `data:` URLs when it has `--mmproj`, constrains the answer with a `response_format` JSON schema, and serves `/v1/embeddings` with `--embedding` [V]. Frames go to it as PNG files.
+- ggml-vulkan lists an integrated GPU only when the machine has no discrete GPU [V]. So inferd puts a model on the device of the backend with the most memory.
+- `setpriv --pdeathsig KILL` starts each server, so the kernel stops it when inferd stops. One thread starts all servers, because the signal follows the thread that started the child.
 - **There is no CrownOS-wide `ort` pin** [V]. crowndictator uses `=2.0.0-rc.15` with static CUDA. crownos-voice uses `=2.0.0-rc.12` with `load-dynamic`. VCGE starts on rc.15 with `load-dynamic`. Moving the other two to the same pin is a follow-up.
 - `ort` with `load-dynamic` loads the system `onnxruntime-crownos[-cuda|-openvino|-vitisai]` packages, as crownos-voice does [V].
 - `crownos-config/src/system/ai.rs` mixes devices and runtimes in one enum [V]. Split `Device` from `Runtime` and add `Vulkan`, `TensorRt`, `Rocm` and `Remote`.

@@ -198,7 +198,7 @@ The methods are tasks of the task layer ([04 §10.4](04-inference.md#104-model-l
 | crownbar | Context engine indicator + pause menu (subscribes to `CaptureStateChanged`) |
 | crownos-settings | New **Privacy** group: *Screen context* (enable, exclusions, private titles, retention, pause hotkey) and *App access* (grants per app, scope toggles, revoke, audit) |
 | crownos-computer-use | Move `atspi` from 0.29 to 0.30, so both share one cache design |
-| crownos-pkgbuilds | `crownos-visual-context` (+ `-cuda`, `-vulkan`, `-rocm` ggml modules). aarch64 builds and `onnxruntime-crownos-qnn` are a future track |
+| crownos-pkgbuilds | `crownos-visual-context-engine`. llama.cpp and its ggml modules come from Arch (`llama-cpp`, `ggml-vulkan`, `ggml-cuda`, `ggml-hip`). aarch64 builds and `onnxruntime-crownos-qnn` are a future track |
 
 ## 13.7 Additions of 2026-11-30 (docs/09)
 

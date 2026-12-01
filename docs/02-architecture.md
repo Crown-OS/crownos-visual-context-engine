@@ -40,7 +40,7 @@ flowchart LR
   subgraph I["crown-context-inferd (sandboxed, no net, no DB)"]
     REG["Task layer · registry v2 · router"]
     ORT["context-infer-ort<br/>OpenVINO · VitisAI · CUDA/TRT · CPU"]
-    LLM["context-infer-llama<br/>CUDA · Vulkan · ROCm · CPU"]
+    LLM["context-infer-llama (llama-server)<br/>CUDA · Vulkan · ROCm · CPU"]
   end
 
   RELAY["crown-context-relayd<br/>context-infer-http: sidecars · LAN · cloud<br/>(optional, text only)"]

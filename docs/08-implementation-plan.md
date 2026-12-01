@@ -19,7 +19,7 @@ crownos-visual-context-engine/
 │   ├── context-engine/           # correlator, segmenter, classifier, working memory, memory manager, scheduler, consolidation, retrieval
 │   ├── context-infer/            # modality traits, task layer, registry v2, router; no runtime deps
 │   ├── context-infer-ort/        # ort backend: OCR, embeddings, rerank (unsafe allowed)
-│   ├── context-infer-llama/      # llama.cpp backend: generate + mtmd vision, dynamic ggml modules (unsafe allowed)
+│   ├── context-infer-llama/      # llama.cpp backend: llama-server child processes, generate + vision, GGUF embeddings
 │   ├── context-infer-http/       # OpenAI-compatible backend: sidecars, LAN, cloud
 │   ├── crown-contextd/           # bin: broker daemon (tokio, 2 workers + wayland thread + writer thread)
 │   ├── crown-context-inferd/     # bin: inference worker (ort + llama backends, no network)
@@ -194,14 +194,14 @@ flowchart LR
 | D-Bus | `zbus` 5.x, `atspi` 0.30 | [V] | align zbus major with atspi |
 | DB | `rusqlite` 0.41 (`bundled-sqlcipher`), `sqlite-vec` 0.1.9 | [V] | |
 | Optional ANN | `usearch` 2.26 | [V] | only if > 1 M vectors |
-| Inference | `ort` 2.0.0-rc.15 (`load-dynamic`), `llama-cpp-2` 0.1.161 (`dynamic-backends`, `mtmd`) | [V] | no CrownOS-wide ort pin yet; move crowndictator (rc.15 static) and crownos-voice (rc.12) to the same pin as a follow-up |
+| Inference | `ort` 2.0.0-rc.15 (`load-dynamic`), `llama-server` of Arch `llama-cpp` 1.0.0 (a child process, reached with `hyper` 1 over a UNIX socket) | [V] | no CrownOS-wide ort pin yet; move crowndictator (rc.15 static) and crownos-voice (rc.12) to the same pin as a follow-up |
 | Model layer | `schemars` (output schemas), a thin OpenAI-compatible HTTP client | [A] | HTTP client only in `context-infer-http` |
 | Imaging | `xxhash-rust` (tile hashes), `fast_image_resize` (SIMD downscale for the VLM) | [A] | no image encoding: frames are never written |
 | Crypto | `zeroize`, `secrecy` | [A] | SQLCipher handles DB |
 | Sandboxing | `landlock`, `rustix` (pidfd, memfd seals, `mlock`, `madvise`) | [A] | |
 | MCP | `rmcp` (as crownui) [V] | | |
 | Testing | `criterion`, `proptest`, `insta`, `cargo-fuzz` | | |
-| Runtime libs (system packages) | `onnxruntime-crownos[-cuda\|-openvino\|-vitisai]`, ggml modules (CUDA, Vulkan, ROCm, CPU variants), Mesa Vulkan, NVIDIA CUDA 13 | [V]/[A] | `-qnn` and aarch64 variants are a future track |
+| Runtime libs (system packages) | `onnxruntime-crownos[-cuda\|-openvino\|-vitisai]`, Arch `llama-cpp` and the ggml modules (`ggml-vulkan`, `ggml-cuda`, `ggml-hip`), Mesa Vulkan, NVIDIA CUDA 13 | [V]/[A] | `-qnn` and aarch64 variants are a future track |
 
 ## 17. Testing and benchmarking strategy
 
@@ -228,7 +228,7 @@ flowchart LR
 | 6 | Privacy failure (stored password, private window) | Low / Critical | Compositor-side veto independent of contextd; fail-closed gates; red-team suite as CI gate; secret detectors; audit |
 | 7 | DB exfiltration by user-level malware | Medium / High | SQLCipher + key isolation + fresh-auth raw scope + rate limit + audit; acknowledge same-uid limits (Recall lesson [R]) and track `crownos_session_v1` separate-user direction |
 | 8 | Resource regressions (battery drain, GPU contention with games) | Medium / High | Budgeted scheduler, PSI/power/fullscreen gating, soak + battery gates per phase |
-| 9 | Runtime/EP churn (ORT 1.24→1.31, plugin EPs, `ort` RC, `llama-cpp-2` 0.1.x API) [V] | High / Medium | One `ort` pin (rc.15, `load-dynamic`), others to follow; one shared llama wrapper; circuit breaker per (runtime, device); CPU fallback always present |
+| 9 | Runtime/EP churn (ORT 1.24→1.31, plugin EPs, `ort` RC, llama-server HTTP API) [V] | High / Medium | One `ort` pin (rc.15, `load-dynamic`), others to follow; one shared llama wrapper; circuit breaker per (runtime, device); CPU fallback always present |
 | 10 | Smithay master churn (`Dispatch2`) | Medium / Low | crownpositor already pins a rev [V]; context module kept small behind an internal trait |
 | 11 | Model licences | Low / High | `registry.ron` records licence; `cargo deny`-style licence check for models; excluded list in 04 §10.2 |
 | 12 | Storage growth | Medium / Low | Quota + tiered retention; text only, no pixels stored |
