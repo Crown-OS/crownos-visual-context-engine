@@ -1,53 +1,92 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 
 use context_infer::{Device, Embed, Generate, InferError, LoadSpec, Runtime, RuntimeBackend};
 use crownos_config::system::ai::AiConfig;
-use llama_cpp_2::llama_backend::LlamaBackend;
-use llama_cpp_2::{LogOptions, list_llama_ggml_backend_devices, send_logs_to_tracing};
 
-use crate::devices::device_indices;
+use crate::devices::{Placement, ServerDevice, parse_device_list, placement};
 use crate::embedder::GgufEmbedder;
 use crate::generator::GgufGenerator;
-use crate::util::error::backend_error;
+use crate::server::{LlamaServer, ServerRole, ServerSpec};
 
-/// Where the package installs the ggml device modules (`libggml-vulkan.so`, ...).
-pub const DEFAULT_GGML_MODULES_DIR: &str = "/usr/lib/crown-context/ggml";
+/// Where the `llama-cpp` package installs the server. The ggml device modules (`ggml-vulkan`,
+/// `ggml-cuda`, `ggml-hip`) load into it at run time.
+pub const DEFAULT_LLAMA_SERVER: &str = "/usr/bin/llama-server";
 
-/// llama.cpp for the whole process, with the ggml device modules found in one directory.
+/// llama.cpp through llama-server: one child process for each loaded model.
 #[derive(Debug)]
 pub struct LlamaBackendHost {
-    backend: Arc<LlamaBackend>,
+    program: PathBuf,
+    devices: Vec<ServerDevice>,
+    version: String,
     installed: Option<AiConfig>,
 }
 
 impl LlamaBackendHost {
-    /// Loads the ggml modules from `modules_dir`, or from the directory of the build when it
-    /// is `None`. Only one host can exist in a process.
-    pub fn new(modules_dir: Option<&Path>) -> Result<Self, InferError> {
-        match modules_dir {
-            Some(directory) if directory.to_str().is_some() => {
-                llama_cpp_2::llama_backend::load_backends_from_path(directory);
-            }
-            Some(directory) => {
-                return Err(InferError::Unavailable(
-                    format!("ggml modules in the non-UTF-8 path {}", directory.display()).into(),
-                ));
-            }
-            None => llama_cpp_2::llama_backend::load_backends(),
-        }
-        send_logs_to_tracing(LogOptions::default());
-        let backend =
-            LlamaBackend::init().map_err(|error| backend_error("starting llama.cpp", error))?;
+    /// Reads the version and the devices of `program`, or of [`DEFAULT_LLAMA_SERVER`] when it
+    /// is `None`. Fails when the program does not run.
+    pub fn new(program: Option<&Path>) -> Result<Self, InferError> {
+        let program = program.unwrap_or(Path::new(DEFAULT_LLAMA_SERVER));
+        let version = run(program, "--version")?
+            .lines()
+            .find_map(|line| line.strip_prefix("version:"))
+            .map(|version| version.trim().to_owned())
+            .unwrap_or_default();
+        let devices = parse_device_list(&run(program, "--list-devices")?);
         let installed = AiConfig::load().unwrap_or_else(|error| {
             tracing::warn!(%error, "reading the AI setup; using every device");
             None
         });
         Ok(Self {
-            backend: Arc::new(backend),
+            program: program.to_path_buf(),
+            devices,
+            version,
             installed,
         })
     }
+
+    /// Starts the server for `model` on `device`.
+    pub(crate) fn start_server(
+        &self,
+        model: &Path,
+        role: ServerRole,
+        device: Device,
+    ) -> Result<LlamaServer, InferError> {
+        let placement = self.placement(device).ok_or_else(|| {
+            InferError::Unavailable(format!("the {device:?} device for llama.cpp").into())
+        })?;
+        LlamaServer::start(&ServerSpec {
+            program: &self.program,
+            model,
+            role,
+            placement,
+        })
+    }
+
+    fn placement(&self, device: Device) -> Option<Placement> {
+        placement(&self.devices, device)
+    }
+}
+
+/// The output of `program argument`; llama-server prints to both streams.
+fn run(program: &Path, argument: &str) -> Result<String, InferError> {
+    let output = Command::new(program)
+        .arg(argument)
+        .output()
+        .map_err(|error| {
+            InferError::Unavailable(
+                format!("llama-server at {}: {error}", program.display()).into(),
+            )
+        })?;
+    if !output.status.success() {
+        return Err(InferError::Unavailable(
+            format!("llama-server {argument} ({})", output.status).into(),
+        ));
+    }
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    Ok(text)
 }
 
 impl RuntimeBackend for LlamaBackendHost {
@@ -56,14 +95,15 @@ impl RuntimeBackend for LlamaBackendHost {
     }
 
     fn version(&self) -> String {
-        let devices: Vec<String> = list_llama_ggml_backend_devices()
-            .into_iter()
+        let devices: Vec<String> = self
+            .devices
+            .iter()
             .map(|device| format!("{}={}", device.name, device.description))
             .collect();
         let nvidia = std::fs::read_to_string("/sys/module/nvidia/version").unwrap_or_default();
         format!(
-            "llama-cpp-2 {} [{}] nvidia {}",
-            env!("CARGO_PKG_VERSION"),
+            "llama-server {} [{}] nvidia {}",
+            self.version,
             devices.join(","),
             nvidia.trim()
         )
@@ -75,20 +115,14 @@ impl RuntimeBackend for LlamaBackendHost {
                 .installed
                 .as_ref()
                 .is_none_or(|config| config.device_rank(device).is_some());
-        Runtime::LlamaCpp.supports(device) && set_up && device_indices(device).is_some()
+        Runtime::LlamaCpp.supports(device) && set_up && self.placement(device).is_some()
     }
 
     fn load_generator(&self, spec: &LoadSpec<'_>) -> Result<Arc<dyn Generate>, InferError> {
-        Ok(Arc::new(GgufGenerator::load(
-            Arc::clone(&self.backend),
-            spec,
-        )?))
+        Ok(Arc::new(GgufGenerator::load(self, spec)?))
     }
 
     fn load_embedder(&self, spec: &LoadSpec<'_>) -> Result<Arc<dyn Embed>, InferError> {
-        Ok(Arc::new(GgufEmbedder::load(
-            Arc::clone(&self.backend),
-            spec,
-        )?))
+        Ok(Arc::new(GgufEmbedder::load(self, spec)?))
     }
 }

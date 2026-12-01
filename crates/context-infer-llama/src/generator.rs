@@ -1,200 +1,221 @@
-use std::num::NonZeroU32;
 use std::ops::ControlFlow;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use context_infer::registry::Artifact;
 use context_infer::{
-    Device, GenRequest, Generate, GenerateCapabilities, Generation, InferError, LoadSpec, Media,
+    GenRequest, Generate, GenerateCapabilities, Generation, InferError, LoadSpec, Media, Output,
     Role,
 };
-use llama_cpp_2::context::LlamaContext;
-use llama_cpp_2::context::params::LlamaContextParams;
-use llama_cpp_2::llama_backend::LlamaBackend;
-use llama_cpp_2::llama_batch::LlamaBatch;
-use llama_cpp_2::model::{LlamaChatMessage, LlamaChatTemplate, LlamaModel};
-use llama_cpp_2::mtmd::{
-    MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText, mtmd_default_marker,
-};
+use serde::{Deserialize, Serialize};
 
-use crate::grammar::sampler;
-use crate::model::{background_threads, load_model};
-use crate::util::error::backend_error;
-use crate::util::utf8::Utf8Joiner;
+use crate::backend::LlamaBackendHost;
+use crate::server::{GENERATION_CONTEXT_TOKENS, LlamaServer, ServerRole};
+use crate::util::png::encode_png;
 
-const CONTEXT_TOKENS: u32 = 8192;
-const BATCH_TOKENS: u32 = 512;
-/// llama.cpp reads the logits of the last decoded token at this index.
-const LAST_LOGITS: i32 = -1;
+const CHAT_PATH: &str = "/v1/chat/completions";
+const PROPERTIES_TIMEOUT: Duration = Duration::from_secs(10);
+const END_OF_STREAM: &str = "[DONE]";
 
-/// A GGUF language model, with its vision projector when the registry names one.
+/// A GGUF language model in its own llama-server, with its vision projector when the registry
+/// names one.
 #[derive(Debug)]
 pub struct GgufGenerator {
-    projector: Option<Mutex<MtmdContext>>,
-    template: LlamaChatTemplate,
-    model: LlamaModel,
-    backend: Arc<LlamaBackend>,
+    server: LlamaServer,
+    images: bool,
     context_tokens: u32,
 }
 
 impl GgufGenerator {
-    pub fn load(backend: Arc<LlamaBackend>, spec: &LoadSpec<'_>) -> Result<Self, InferError> {
+    pub(crate) fn load(host: &LlamaBackendHost, spec: &LoadSpec<'_>) -> Result<Self, InferError> {
         let Artifact::Gguf { model, mmproj, .. } = spec.artifact else {
             return Err(InferError::Unavailable(
                 "a GGUF artifact for generation".into(),
             ));
         };
-        let model = load_model(&backend, &spec.models_dir.join(&model.path), spec.device)?;
-        let projector = match mmproj {
-            Some(file) => {
-                let path = spec.models_dir.join(&file.path);
-                let path = path.to_str().ok_or_else(|| {
-                    InferError::Unavailable(format!("the non-UTF-8 path {}", path.display()).into())
-                })?;
-                let params = MtmdContextParams {
-                    use_gpu: spec.device != Device::Cpu,
-                    n_threads: background_threads(),
-                    ..MtmdContextParams::default()
-                };
-                let projector = MtmdContext::init_from_file(path, &model, &params)
-                    .map_err(|error| backend_error("loading the vision projector", error))?;
-                Some(Mutex::new(projector))
-            }
-            None => None,
-        };
-        let template = model
-            .chat_template(None)
-            .map_err(|error| backend_error("reading the chat template", error))?;
+        let projector = mmproj.as_ref().map(|file| spec.models_dir.join(&file.path));
+        let images = projector.is_some();
+        let server = host.start_server(
+            &spec.models_dir.join(&model.path),
+            ServerRole::Generation { projector },
+            spec.device,
+        )?;
+        let context_tokens = context_tokens(&server)?;
         Ok(Self {
-            context_tokens: model.n_ctx_train().clamp(1, CONTEXT_TOKENS),
-            backend,
-            model,
-            projector,
-            template,
+            server,
+            images,
+            context_tokens,
         })
-    }
-
-    /// The prompt in the model's chat format, with one media marker per image before the
-    /// last user message.
-    fn prompt(&self, request: &GenRequest, images: usize) -> Result<String, InferError> {
-        let last_user = request
-            .messages
-            .iter()
-            .rposition(|message| message.role == Role::User);
-        let markers = mtmd_default_marker().repeat(images);
-        let messages = request
-            .messages
-            .iter()
-            .enumerate()
-            .map(|(index, message)| {
-                let role = match message.role {
-                    Role::System => "system",
-                    Role::User => "user",
-                    Role::Assistant => "assistant",
-                };
-                let content = if Some(index) == last_user {
-                    format!("{markers}{}", message.content)
-                } else {
-                    message.content.to_string()
-                };
-                LlamaChatMessage::new(role.to_owned(), content)
-                    .map_err(|error| InferError::InvalidInput(format!("a chat message: {error}")))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        self.model
-            .apply_chat_template(&self.template, &messages, true)
-            .map_err(|error| backend_error("applying the chat template", error))
-    }
-
-    /// Decodes the prompt and gives the next position.
-    fn eval_prompt(
-        &self,
-        context: &mut LlamaContext<'_>,
-        prompt: String,
-        media: &[Media],
-        budget: u32,
-        deadline: Instant,
-    ) -> Result<i32, InferError> {
-        if media.is_empty() {
-            let tokens = self.model.vocab().tokenize(prompt.as_bytes(), true, true);
-            self.check_fits(tokens.len(), budget)?;
-            let mut batch = LlamaBatch::new(BATCH_TOKENS as usize, 1);
-            let mut position = 0;
-            for chunk in tokens.chunks(BATCH_TOKENS as usize) {
-                if Instant::now() >= deadline {
-                    return Err(InferError::Timeout);
-                }
-                batch.clear();
-                for (offset, &token) in chunk.iter().enumerate() {
-                    let is_last = position + offset + 1 == tokens.len();
-                    let at = i32::try_from(position + offset).unwrap_or(i32::MAX);
-                    batch
-                        .add(token, at, &[0], is_last)
-                        .map_err(|error| backend_error("filling the batch", error))?;
-                }
-                context
-                    .decode(&mut batch)
-                    .map_err(|error| backend_error("decoding the prompt", error))?;
-                position += chunk.len();
-            }
-            return Ok(i32::try_from(position).unwrap_or(i32::MAX));
-        }
-        let projector = self.projector.as_ref().ok_or_else(|| {
-            InferError::Unavailable("images for a model without a projector".into())
-        })?;
-        let mut projector = projector.lock().unwrap_or_else(PoisonError::into_inner);
-        let bitmaps = media
-            .iter()
-            .map(|media| bitmap(&projector, media))
-            .collect::<Result<Vec<_>, _>>()?;
-        let bitmap_references: Vec<&MtmdBitmap> = bitmaps.iter().collect();
-        let chunks = projector
-            .tokenize(
-                MtmdInputText {
-                    text: prompt,
-                    add_special: true,
-                    parse_special: true,
-                },
-                &bitmap_references,
-            )
-            .map_err(|error| InferError::InvalidInput(format!("the prompt: {error}")))?;
-        self.check_fits(chunks.total_tokens(), budget)?;
-        chunks
-            .eval_chunks(&mut projector, context, 0, 0, BATCH_TOKENS as i32, true)
-            .map_err(|error| backend_error("decoding the prompt and images", error))
-    }
-
-    fn check_fits(&self, prompt_tokens: usize, budget: u32) -> Result<(), InferError> {
-        if prompt_tokens + budget as usize > self.context_tokens as usize {
-            return Err(InferError::Unavailable(
-                format!(
-                    "room for {prompt_tokens} prompt and {budget} answer tokens in a context of {}",
-                    self.context_tokens
-                )
-                .into(),
-            ));
-        }
-        Ok(())
     }
 }
 
-/// Raw pixels go to the projector in one packed RGB copy; encoded images are decoded there.
-fn bitmap(projector: &MtmdContext, media: &Media) -> Result<MtmdBitmap, InferError> {
-    match media {
-        Media::Image(image) => {
-            MtmdBitmap::from_image_data(image.width(), image.height(), &image.to_rgb8())
-                .map_err(|error| backend_error("passing the image", error))
-        }
-        Media::Encoded { bytes, .. } => MtmdBitmap::from_buffer(projector, bytes.as_slice(), false)
-            .map_err(|error| backend_error("decoding the image", error)),
-        Media::Pcm16k(_) => Err(InferError::Unavailable("audio input".into())),
-    }
+#[derive(Deserialize)]
+struct ModelList {
+    data: Vec<ModelInfo>,
+}
+
+#[derive(Deserialize)]
+struct ModelInfo {
+    #[serde(default)]
+    meta: Option<ModelMeta>,
+}
+
+#[derive(Deserialize)]
+struct ModelMeta {
+    n_ctx_train: u32,
+}
+
+/// The context of the server, but not more than the model was trained for.
+fn context_tokens(server: &LlamaServer) -> Result<u32, InferError> {
+    let models: ModelList = server
+        .client()
+        .get_json("/v1/models", Instant::now() + PROPERTIES_TIMEOUT)?;
+    let trained = models
+        .data
+        .iter()
+        .find_map(|model| model.meta.as_ref())
+        .map_or(GENERATION_CONTEXT_TOKENS, |meta| meta.n_ctx_train);
+    Ok(trained.clamp(1, GENERATION_CONTEXT_TOKENS))
+}
+
+#[derive(Serialize)]
+struct ChatRequest<'a> {
+    messages: Vec<ChatMessage<'a>>,
+    max_tokens: u32,
+    temperature: f32,
+    top_p: f32,
+    seed: u32,
+    stream: bool,
+    stream_options: StreamOptions,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<ResponseFormat<'a>>,
+}
+
+#[derive(Serialize)]
+struct StreamOptions {
+    include_usage: bool,
+}
+
+#[derive(Serialize)]
+struct ChatMessage<'a> {
+    role: &'static str,
+    content: Vec<ContentPart<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ContentPart<'a> {
+    Text { text: &'a str },
+    ImageUrl { image_url: ImageUrl },
+}
+
+#[derive(Serialize)]
+struct ImageUrl {
+    url: String,
+}
+
+#[derive(Serialize)]
+struct ResponseFormat<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    json_schema: NamedSchema<'a>,
+}
+
+#[derive(Serialize)]
+struct NamedSchema<'a> {
+    name: &'static str,
+    schema: &'a serde_json::Value,
+    strict: bool,
+}
+
+#[derive(Deserialize)]
+struct ChatChunk {
+    #[serde(default)]
+    choices: Vec<ChunkChoice>,
+    #[serde(default)]
+    usage: Option<Usage>,
+    #[serde(default)]
+    error: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct ChunkChoice {
+    #[serde(default)]
+    delta: Delta,
+}
+
+#[derive(Default, Deserialize)]
+struct Delta {
+    #[serde(default)]
+    content: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Usage {
+    prompt_tokens: u32,
+    completion_tokens: u32,
+}
+
+/// The images as `data:` URLs. Raw pixels become a PNG, because llama-server reads only
+/// encoded images.
+fn image_urls(media: &[Media]) -> Result<Vec<ImageUrl>, InferError> {
+    media
+        .iter()
+        .map(|media| {
+            let (mime, bytes) = match media {
+                Media::Image(image) => ("image/png".into(), encode_png(image)?),
+                Media::Encoded { mime, bytes } => (mime.to_string(), bytes.as_slice().to_vec()),
+                Media::Pcm16k(_) => return Err(InferError::Unavailable("audio input".into())),
+            };
+            Ok(ImageUrl {
+                url: format!("data:{mime};base64,{}", STANDARD.encode(bytes)),
+            })
+        })
+        .collect()
+}
+
+/// The chat messages; the images go with the last user message.
+fn chat_messages<'a>(request: &'a GenRequest, images: Vec<ImageUrl>) -> Vec<ChatMessage<'a>> {
+    let last_user = request
+        .messages
+        .iter()
+        .rposition(|message| message.role == Role::User);
+    let mut images = Some(images);
+    request
+        .messages
+        .iter()
+        .enumerate()
+        .map(|(index, message)| {
+            let mut content = Vec::new();
+            if Some(index) == last_user {
+                content.extend(
+                    images
+                        .take()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|image_url| ContentPart::ImageUrl { image_url }),
+                );
+            }
+            content.push(ContentPart::Text {
+                text: &message.content,
+            });
+            ChatMessage {
+                role: match message.role {
+                    Role::System => "system",
+                    Role::User => "user",
+                    Role::Assistant => "assistant",
+                },
+                content,
+            }
+        })
+        .collect()
 }
 
 impl Generate for GgufGenerator {
     fn capabilities(&self) -> GenerateCapabilities {
         GenerateCapabilities {
-            images: self.projector.is_some(),
+            images: self.images,
             json_schema: true,
             context_tokens: self.context_tokens,
         }
@@ -205,56 +226,136 @@ impl Generate for GgufGenerator {
         request: &GenRequest,
         on_text: &mut dyn FnMut(&str) -> ControlFlow<()>,
     ) -> Result<Generation, InferError> {
-        let prompt = self.prompt(request, request.media.len())?;
-        let threads = background_threads();
-        let params = LlamaContextParams::default()
-            .with_n_ctx(NonZeroU32::new(self.context_tokens))
-            .with_n_batch(BATCH_TOKENS)
-            .with_n_threads(threads)
-            .with_n_threads_batch(threads);
-        let mut context = self
-            .model
-            .new_context(&self.backend, params)
-            .map_err(|error| backend_error("creating the context", error))?;
-        let mut position = self.eval_prompt(
-            &mut context,
-            prompt,
-            &request.media,
-            request.max_tokens,
-            request.job.deadline,
-        )?;
-        let prompt_tokens = u32::try_from(position).unwrap_or(u32::MAX);
-        let mut sampler = sampler(&self.model, &request.output, request.sampling)?;
-        let vocab = self.model.vocab();
-        let mut batch = LlamaBatch::new(1, 1);
-        let mut joiner = Utf8Joiner::default();
-        let mut generation = Generation {
-            prompt_tokens,
-            ..Generation::default()
-        };
-        while generation.generated_tokens < request.max_tokens {
-            if Instant::now() >= request.job.deadline {
-                return Err(InferError::Timeout);
-            }
-            let token = sampler.sample(&context, LAST_LOGITS);
-            if vocab.is_eog(token) {
-                break;
-            }
-            let piece = joiner.push(&vocab.token_to_piece(token, false, None));
-            generation.text.push_str(&piece);
-            generation.generated_tokens += 1;
-            if on_text(&piece).is_break() {
-                break;
-            }
-            batch.clear();
-            batch
-                .add(token, position, &[0], true)
-                .map_err(|error| backend_error("filling the batch", error))?;
-            context
-                .decode(&mut batch)
-                .map_err(|error| backend_error("decoding", error))?;
-            position += 1;
+        if !request.media.is_empty() && !self.images {
+            return Err(InferError::Unavailable(
+                "images for a model without a projector".into(),
+            ));
         }
-        Ok(generation)
+        let body = ChatRequest {
+            messages: chat_messages(request, image_urls(&request.media)?),
+            max_tokens: request.max_tokens,
+            temperature: request.sampling.temperature.max(0.0),
+            top_p: request.sampling.top_p,
+            seed: request.sampling.seed,
+            stream: true,
+            stream_options: StreamOptions {
+                include_usage: true,
+            },
+            response_format: match &request.output {
+                Output::Json(schema) => Some(ResponseFormat {
+                    kind: "json_schema",
+                    json_schema: NamedSchema {
+                        name: "answer",
+                        schema: schema.as_value(),
+                        strict: true,
+                    },
+                }),
+                Output::Text => None,
+            },
+        };
+        let mut generation = Generation::default();
+        let mut failure = None;
+        self.server.client().post_events(
+            CHAT_PATH,
+            &body,
+            request.job.deadline,
+            &mut |payload| {
+                if payload == END_OF_STREAM {
+                    return ControlFlow::Break(());
+                }
+                match serde_json::from_str::<ChatChunk>(payload) {
+                    Ok(chunk) => take_chunk(chunk, &mut generation, on_text, &mut failure),
+                    Err(error) => {
+                        failure = Some(InferError::Backend(format!(
+                            "reading a llama-server event: {error}"
+                        )));
+                        ControlFlow::Break(())
+                    }
+                }
+            },
+        )?;
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(generation),
+        }
+    }
+}
+
+/// Adds the text of `chunk` and passes it on. The last chunk carries the token counts.
+fn take_chunk(
+    chunk: ChatChunk,
+    generation: &mut Generation,
+    on_text: &mut dyn FnMut(&str) -> ControlFlow<()>,
+    failure: &mut Option<InferError>,
+) -> ControlFlow<()> {
+    if let Some(error) = chunk.error {
+        *failure = Some(InferError::Backend(format!("llama-server: {error}")));
+        return ControlFlow::Break(());
+    }
+    if let Some(usage) = chunk.usage {
+        generation.prompt_tokens = usage.prompt_tokens;
+        generation.generated_tokens = usage.completion_tokens;
+    }
+    for choice in chunk.choices {
+        let Some(piece) = choice.delta.content.filter(|piece| !piece.is_empty()) else {
+            continue;
+        };
+        generation.text.push_str(&piece);
+        generation.generated_tokens += 1;
+        if on_text(&piece).is_break() {
+            return ControlFlow::Break(());
+        }
+    }
+    ControlFlow::Continue(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chunk(json: &str) -> Result<ChatChunk, serde_json::Error> {
+        serde_json::from_str(json)
+    }
+
+    #[test]
+    fn collects_the_text_and_takes_the_counts_of_the_last_chunk() -> Result<(), serde_json::Error> {
+        let mut generation = Generation::default();
+        let mut failure = None;
+        let mut seen = String::new();
+        let mut on_text = |piece: &str| {
+            seen.push_str(piece);
+            ControlFlow::Continue(())
+        };
+        for json in [
+            r#"{"choices":[{"delta":{"role":"assistant"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"{\"a\""}}]}"#,
+            r#"{"choices":[{"delta":{"content":":1}"}}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":5}}"#,
+        ] {
+            let _ = take_chunk(chunk(json)?, &mut generation, &mut on_text, &mut failure);
+        }
+        assert!(failure.is_none());
+        assert_eq!(seen, r#"{"a":1}"#);
+        assert_eq!(generation.text, r#"{"a":1}"#);
+        assert_eq!(
+            (generation.prompt_tokens, generation.generated_tokens),
+            (12, 5)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_error_event_ends_the_stream_with_an_error() -> Result<(), serde_json::Error> {
+        let mut generation = Generation::default();
+        let mut failure = None;
+        let flow = take_chunk(
+            chunk(r#"{"error":{"code":500,"message":"out of memory"}}"#)?,
+            &mut generation,
+            &mut |_| ControlFlow::Continue(()),
+            &mut failure,
+        );
+        assert!(flow.is_break());
+        assert!(matches!(failure, Some(InferError::Backend(_))));
+        Ok(())
     }
 }

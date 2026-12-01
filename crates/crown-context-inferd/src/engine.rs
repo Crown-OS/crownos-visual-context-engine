@@ -7,7 +7,7 @@ use context_infer::{
     BenchmarkCache, Device, Registry, RoutedTasks, Router, RouterSettings, RuntimeBackend,
     benchmark_fingerprint, default_benchmark_path,
 };
-use context_infer_llama::{DEFAULT_GGML_MODULES_DIR, LlamaBackendHost};
+use context_infer_llama::LlamaBackendHost;
 use context_infer_ort::OrtBackend;
 
 /// The router and the task layer over the local backends. Remote candidates are removed:
@@ -23,7 +23,7 @@ impl Engine {
     pub(crate) fn start(
         registry_path: Option<&Path>,
         models_dir: PathBuf,
-        ggml_modules: Option<&Path>,
+        llama_server: Option<&Path>,
     ) -> Result<Self> {
         let registry_path = registry_path.unwrap_or(Path::new(SYSTEM_REGISTRY_PATH));
         let mut registry = Registry::load(registry_path, user_override_path().as_deref())
@@ -31,7 +31,7 @@ impl Engine {
         for candidates in registry.tasks.values_mut() {
             candidates.retain(|candidate| candidate.device != Device::Remote);
         }
-        let backends = local_backends(ggml_modules);
+        let backends = local_backends(llama_server);
         let fingerprint = benchmark_fingerprint(&backends);
         let benchmark_path = default_benchmark_path();
         let benchmarks = benchmark_path
@@ -58,11 +58,9 @@ impl Engine {
     }
 }
 
-fn local_backends(ggml_modules: Option<&Path>) -> Vec<Arc<dyn RuntimeBackend>> {
+fn local_backends(llama_server: Option<&Path>) -> Vec<Arc<dyn RuntimeBackend>> {
     let mut backends: Vec<Arc<dyn RuntimeBackend>> = vec![Arc::new(OrtBackend::new())];
-    let installed_modules = Path::new(DEFAULT_GGML_MODULES_DIR);
-    let modules = ggml_modules.or_else(|| installed_modules.is_dir().then_some(installed_modules));
-    match LlamaBackendHost::new(modules) {
+    match LlamaBackendHost::new(llama_server) {
         Ok(host) => backends.push(Arc::new(host)),
         Err(error) => tracing::warn!(%error, "llama.cpp is not usable"),
     }

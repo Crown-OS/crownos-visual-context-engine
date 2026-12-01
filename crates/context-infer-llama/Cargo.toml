@@ -1,29 +1,25 @@
 [package]
 name = "context-infer-llama"
-description = "llama.cpp backend of the model layer: generation with images and JSON schemas, GGUF embeddings"
+description = "llama.cpp backend of the model layer: generation with images and JSON schemas, GGUF embeddings, through llama-server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
-[features]
-default = []
-# Each builds one more ggml backend module; packaging builds all of them.
-vulkan = ["llama-cpp-2/vulkan"]
-cuda = ["llama-cpp-2/cuda"]
-rocm = ["llama-cpp-2/rocm"]
-
 [dependencies]
+base64 = "0.22"
+bytes = "1"
 context-infer = { workspace = true }
 crownos-config = { workspace = true }
-llama-cpp-2 = { version = "0.1.161", default-features = false, features = [
-  "common",
-  "dynamic-backends",
-  "mtmd",
-  "openmp",
-] }
+http-body-util = "0.1"
+hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+png = "0.18"
+serde = { workspace = true }
 serde_json = { workspace = true }
+tempfile = "3"
+tokio = { workspace = true, features = ["net", "rt", "time"] }
 tracing = { workspace = true }
 
 [lints]

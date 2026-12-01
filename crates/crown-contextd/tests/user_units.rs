@@ -240,32 +240,6 @@ fn service_lines(
     lines
 }
 
-/// The newest llama.cpp build of this target directory: a debug inferd has no installed
-/// libraries next to it.
-fn llama_libraries(binary: &Path) -> PathBuf {
-    let build = binary.with_file_name("build");
-    fs::read_dir(build)
-        .unwrap()
-        .flatten()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("llama-cpp-sys-2-")
-        })
-        .map(|entry| entry.path().join("out/lib"))
-        .filter_map(|libraries| {
-            let built = fs::metadata(libraries.join("libllama.so"))
-                .ok()?
-                .modified()
-                .ok()?;
-            Some((built, libraries))
-        })
-        .max_by_key(|(built, _)| *built)
-        .map(|(_, libraries)| libraries)
-        .expect("no llama.cpp build in the target directory")
-}
-
 fn status_of(runtime: &Path) -> Result<(), Error> {
     let mut client = ContextClient::connect_in(&runtime.join("crownos"))?;
     client
@@ -321,7 +295,6 @@ fn the_packaged_units_identify_their_peers() {
             &inferd,
             &format!("--registry {}", registry.display()),
             &[
-                ("LD_LIBRARY_PATH", &llama_libraries(&contextd)),
                 ("CROWN_CONTEXT_MODELS", &root.join("models")),
                 ("ORT_DYLIB_PATH", &root.join("no-onnxruntime.so")),
             ],

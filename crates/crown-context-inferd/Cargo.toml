@@ -11,12 +11,6 @@ repository.workspace = true
 name = "crown-context-inferd"
 path = "src/main.rs"
 
-[features]
-default = []
-vulkan = ["context-infer-llama/vulkan"]
-cuda = ["context-infer-llama/cuda"]
-rocm = ["context-infer-llama/rocm"]
-
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true, features = ["env"] }

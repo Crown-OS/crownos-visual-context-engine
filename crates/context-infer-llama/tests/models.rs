@@ -1,7 +1,8 @@
-//! The first test needs no model. The ignored ones run real models: set
-//! `$CROWN_CONTEXT_MODELS` to a directory laid out as `models/registry.ron` names the files,
-//! then `cargo test -- --ignored`. `$CROWN_CONTEXT_MODELS_OVERRIDE` names a user registry
-//! file to put on top, for other models.
+//! The tests need `llama-server`: /usr/bin/llama-server, or the program that
+//! `$CROWN_CONTEXT_LLAMA_SERVER` names. The first test needs no model. The ignored ones run real
+//! models: set `$CROWN_CONTEXT_MODELS` to a directory laid out as `models/registry.ron` names
+//! the files, then `cargo test -- --ignored`. `$CROWN_CONTEXT_MODELS_OVERRIDE` names a user
+//! registry file to put on top, for other models.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::path::PathBuf;
@@ -14,9 +15,10 @@ use context_infer::{
 };
 use context_infer_llama::LlamaBackendHost;
 
-/// llama.cpp starts once per process.
-static HOST: LazyLock<Arc<LlamaBackendHost>> =
-    LazyLock::new(|| Arc::new(LlamaBackendHost::new(None).expect("llama.cpp starts")));
+static HOST: LazyLock<Arc<LlamaBackendHost>> = LazyLock::new(|| {
+    let program = std::env::var_os("CROWN_CONTEXT_LLAMA_SERVER").map(PathBuf::from);
+    Arc::new(LlamaBackendHost::new(program.as_deref()).expect("llama-server runs"))
+});
 
 fn router() -> Arc<Router> {
     let models =
@@ -36,10 +38,10 @@ fn job() -> Job {
 }
 
 #[test]
-fn the_cpu_module_loads_without_a_model() {
+fn llama_server_runs_without_a_model() {
     assert!(HOST.probe(Device::Cpu));
     assert!(!HOST.probe(Device::Remote));
-    assert!(HOST.version().contains("CPU"));
+    assert!(HOST.version().starts_with("llama-server "));
 }
 
 #[test]

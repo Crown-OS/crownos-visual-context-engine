@@ -44,9 +44,9 @@ struct Cli {
     /// The directory the registry paths start from.
     #[arg(long, env = "CROWN_CONTEXT_MODELS", default_value = DEFAULT_MODELS_DIR)]
     models: PathBuf,
-    /// The directory with the ggml device modules.
-    #[arg(long)]
-    ggml_modules: Option<PathBuf>,
+    /// The llama-server program; defaults to /usr/bin/llama-server.
+    #[arg(long, env = "CROWN_CONTEXT_LLAMA_SERVER")]
+    llama_server: Option<PathBuf>,
     /// Directory for the IPC socket when systemd does not pass one; defaults to
     /// $XDG_RUNTIME_DIR/crownos.
     #[arg(long)]
@@ -63,7 +63,7 @@ async fn main() -> Result<()> {
     let engine = Arc::new(Engine::start(
         cli.registry.as_deref(),
         cli.models.clone(),
-        cli.ggml_modules.as_deref(),
+        cli.llama_server.as_deref(),
     )?);
     let mut builder = ServiceBuilder::new(context_protocol::INFERENCE_SERVICE);
     if let Some(directory) = &cli.socket_dir {

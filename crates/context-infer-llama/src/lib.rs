@@ -1,15 +1,16 @@
-//! The llama.cpp backend: text and image generation with JSON-schema grammars, and GGUF text
-//! embeddings. The ggml device backends (CUDA, Vulkan, ROCm, CPU variants) load as modules
-//! from a directory at run time, so one build serves every vendor.
+//! The llama.cpp backend: text and image generation with JSON schemas, and GGUF text
+//! embeddings. Each loaded model runs in its own `llama-server` child process from the
+//! `llama-cpp` package, on a UNIX socket in a private directory. The ggml device modules
+//! (Vulkan, CUDA, ROCm, CPU variants) are separate packages that llama-server loads at run
+//! time, so one build serves every vendor.
 
 mod backend;
 mod devices;
 mod embedder;
 mod generator;
-mod grammar;
-mod model;
+mod server;
 mod util;
 
-pub use backend::{DEFAULT_GGML_MODULES_DIR, LlamaBackendHost};
+pub use backend::{DEFAULT_LLAMA_SERVER, LlamaBackendHost};
 pub use embedder::GgufEmbedder;
 pub use generator::GgufGenerator;
