@@ -15,5 +15,5 @@ jobs:
   ci:
     uses: Crown-OS/.github/.github/workflows/rust.yml@main
     with:
-      # llama.cpp builds with cmake and clang.
-      packages: libxkbcommon cmake clang
+      # The llama.cpp tests run the llama-server of the llama-cpp package.
+      packages: libxkbcommon llama-cpp

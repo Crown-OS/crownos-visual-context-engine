@@ -28,7 +28,7 @@ jobs:
 
       # makepkg runs with --nodeps, so the makedepends of the PKGBUILD come from here.
       - name: Install the build tools
-        run: pacman -Syu --noconfirm --needed base-devel clang cmake vulkan-headers shaderc spirv-headers
+        run: pacman -Syu --noconfirm --needed base-devel
 
       - name: Record the sibling commits
         env:
