@@ -30,6 +30,19 @@ jobs:
       - name: Install the build tools
         run: pacman -Syu --noconfirm --needed base-devel clang cmake vulkan-headers shaderc spirv-headers
 
+      - name: Record the sibling commits
+        env:
+          REPOSITORY: ${{ github.event.repository.name }}
+        run: |
+          mkdir -p out
+          for git_dir in */.git; do
+            sibling=${git_dir%/.git}
+            [[ $sibling == "$REPOSITORY" ]] && continue
+            repository=$(basename "$(git -C "$sibling" remote get-url origin)" .git)
+            echo "$sibling Crown-OS/$repository $(git -C "$sibling" rev-parse HEAD)"
+          done > out/siblings.lock
+          cat out/siblings.lock
+
       - name: Package
         run: |
           if [[ $GITHUB_REF_TYPE == tag ]]; then
@@ -37,7 +50,6 @@ jobs:
             sed -i "s/^pkgver=.*/pkgver=${version//-/_}/" crownos-visual-context-engine/packaging/PKGBUILD
           fi
           useradd --create-home builder
-          mkdir -p out
           chown -R builder .
           runuser -u builder -- rustup default 1.97.1
           cd crownos-visual-context-engine/packaging
@@ -50,7 +62,7 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
-          gh release upload "$GITHUB_REF_NAME" out/*.pkg.tar.zst --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" out/*.pkg.tar.zst out/siblings.lock --repo "$GITHUB_REPOSITORY" --clobber
 
   notify-iso:
     name: rebuild the ISO

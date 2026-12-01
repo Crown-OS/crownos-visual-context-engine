@@ -213,4 +213,3 @@ Each request is new, so no client depends on its place. Selectors come from the 
 | `report_browser(BrowserReport)` | only `/usr/bin/crown-context-browser` | The browser extension: URL without its query, title, incognito, focused field kind and page signals |
 
 The compositor side is `crownos_context_v1` version 3: the `interaction(kind, detail, origin)`, `injected_activity` and `task` events (crownos-protocols branch `context-v3`).
-

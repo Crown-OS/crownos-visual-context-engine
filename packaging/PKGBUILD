@@ -3,7 +3,7 @@
 # Builds the checkout this file lives in, so run makepkg from packaging/ with
 # the sibling path dependencies checked out next to the repository, as
 # .github/workflows/package.yml does: ../crownos-config, ../crownos-ipc and
-# ../crownos-protocols (plus whatever those path-depend on).
+# ../crownos-protocols and ../crownos-secrets-manager.
 #
 # The package enables no unit. The CrownOS installer runs
 # `systemctl --global enable crown-contextd.service` when the user picks the
