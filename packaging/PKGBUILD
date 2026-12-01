@@ -16,10 +16,15 @@ pkgdesc="The CrownOS visual context engine: crown-contextd, the crown-context CL
 arch=(x86_64)
 url="https://github.com/Crown-OS/crownos-visual-context-engine"
 license=('MIT OR Apache-2.0')
-depends=(glibc gcc-libs openssl brotli zlib zstd systemd vulkan-icd-loader at-spi2-core)
-makedepends=(cargo clang cmake vulkan-headers shaderc spirv-headers)
+# crown-context-inferd runs each llama.cpp model in a llama-server child of the llama-cpp
+# package, started through setpriv of util-linux.
+depends=(glibc gcc-libs openssl brotli zlib zstd systemd at-spi2-core llama-cpp util-linux)
+makedepends=(cargo)
 optdepends=('onnxruntime-cpu: OCR and text embeddings on the CPU (ONNX Runtime 1.18 or newer)'
-            'onnxruntime-cuda: OCR and text embeddings on NVIDIA GPUs (ONNX Runtime 1.18 or newer)')
+            'onnxruntime-cuda: OCR and text embeddings on NVIDIA GPUs (ONNX Runtime 1.18 or newer)'
+            'ggml-vulkan: llama.cpp models on AMD, Intel and NVIDIA GPUs through Vulkan'
+            'ggml-cuda: llama.cpp models on NVIDIA GPUs through CUDA'
+            'ggml-hip: llama.cpp models on AMD GPUs through ROCm')
 options=(!lto !debug)
 
 _workspace="$startdir/.."
@@ -32,9 +37,7 @@ prepare() {
 build() {
   cd "$_workspace"
   export CARGO_TARGET_DIR="$srcdir/target"
-  cargo build --release --frozen -p crown-contextd -p crown-context -p crown-context-browser
-  find "$CARGO_TARGET_DIR" -maxdepth 3 -xtype l -name 'lib*.so' -delete
-  cargo build --release --frozen -p crown-context-inferd --features vulkan
+  cargo build --release --frozen -p crown-contextd -p crown-context -p crown-context-browser -p crown-context-inferd
 }
 
 package() {
@@ -59,12 +62,6 @@ package() {
   install -Dm644 packaging/systemd/crown-context-inferd.{service,socket} -t "$pkgdir/usr/lib/systemd/user"
   install -Dm644 models/registry.ron "$pkgdir/usr/share/crownos/context/registry.ron"
   install -d "$pkgdir/usr/share/crownos/context/models"
-  # libllama, libggml and the ggml device modules, where the inferd rpath points.
-  local llama_out
-  llama_out="$(dirname "$(find "$srcdir/target/release/build" -path '*/out/lib/libllama.so' -print -quit)")/.."
-  install -d "$pkgdir/usr/lib/crown-context/ggml"
-  cp -P "$llama_out"/lib/lib{llama,llama-common,ggml,ggml-base,mtmd}.so* "$pkgdir/usr/lib/crown-context/"
-  install -Dm755 "$llama_out"/backends/libggml-*.so -t "$pkgdir/usr/lib/crown-context/ggml"
 
   install -Dm644 LICENSE-{MIT,APACHE} -t "$pkgdir/usr/share/licenses/$pkgname"
 }

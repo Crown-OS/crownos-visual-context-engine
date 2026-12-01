@@ -1,5 +1,7 @@
-# inferd parses screen pixels in ONNX Runtime and llama.cpp, so it keeps the file system
-# sandbox: it reads the models, writes its cache and nothing else. It cannot open
+# inferd parses screen pixels in ONNX Runtime and in llama.cpp. llama.cpp runs in llama-server
+# child processes, which have the same sandbox and listen only on UNIX sockets in the private
+# /tmp of the service. inferd keeps the file system sandbox: it reads the models, writes its
+# cache and nothing else. It cannot open
 # crown-contextd's state directory, so not its database or its key, nor the runtime directory
 # with the user bus and the Wayland socket. inferd serves any process
 # of the user (a 0600 socket in the runtime directory) and does not identify its peer, so the
@@ -18,7 +20,7 @@ RestartSec=3
 Environment=MESA_SHADER_CACHE_DIR=%C/crownos/context/mesa
 Environment=__GL_SHADER_DISK_CACHE_PATH=%C/crownos/context/nvidia
 Environment=CUDA_CACHE_PATH=%C/crownos/context/cuda
-# Models, prompts and pixels stay in this process: no network, no swap, no core dumps.
+# Models, prompts and pixels stay in this service: no network, no swap, no core dumps.
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 MemorySwapMax=0
