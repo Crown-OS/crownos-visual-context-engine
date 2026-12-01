@@ -291,7 +291,9 @@ const fn interaction_kind(
 }
 
 /// An origin this engine does not know is not the user's.
-const fn interaction_origin(origin: WEnum<crownos_context_manager_v1::InteractionOrigin>) -> Origin {
+const fn interaction_origin(
+    origin: WEnum<crownos_context_manager_v1::InteractionOrigin>,
+) -> Origin {
     use crownos_context_manager_v1::InteractionOrigin as Wire;
     match origin {
         WEnum::Value(Wire::User) => Origin::User,
