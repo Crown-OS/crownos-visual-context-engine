@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use crate::store::StoreError;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
 
 const V1: &str = r#"
 CREATE TABLE apps(
@@ -277,6 +277,9 @@ CREATE INDEX segments_doc_key ON segments(doc_key, t_end);
 pub(crate) fn migrate(connection: &Connection) -> Result<(), StoreError> {
     let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let version = usize::try_from(version).unwrap_or(0);
+    if version > CURRENT_VERSION {
+        return Err(StoreError::NewerSchema);
+    }
     for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {
         let transaction = connection.unchecked_transaction()?;
         transaction.execute_batch(migration)?;
@@ -291,3 +294,41 @@ pub(crate) fn migrate(connection: &Connection) -> Result<(), StoreError> {
 }
 
 pub(crate) const CURRENT_VERSION: usize = MIGRATIONS.len();
+
+const V4: &str = r#"
+CREATE TABLE deletions(
+    revision INTEGER PRIMARY KEY AUTOINCREMENT,
+    t_start INTEGER NOT NULL, t_end INTEGER NOT NULL, app_id INTEGER
+) STRICT;
+CREATE TABLE forgotten_segments(id INTEGER PRIMARY KEY, revision INTEGER NOT NULL) STRICT;
+CREATE INDEX forgotten_by_revision ON forgotten_segments(revision);
+CREATE TABLE forgotten_episodes(id INTEGER PRIMARY KEY, revision INTEGER NOT NULL) STRICT;
+CREATE TRIGGER fence_segment BEFORE INSERT ON segments
+BEGIN
+  INSERT OR IGNORE INTO forgotten_segments
+    SELECT new.id,revision FROM deletions
+    WHERE new.t_start<t_end AND (new.t_end>t_start OR new.t_start>=t_start)
+      AND (app_id IS NULL OR app_id=new.app_id)
+    ORDER BY revision DESC LIMIT 1;
+  SELECT RAISE(IGNORE) WHERE EXISTS(SELECT 1 FROM forgotten_segments WHERE id=new.id);
+END;
+CREATE TRIGGER fence_episode BEFORE INSERT ON episodes
+WHEN EXISTS(SELECT 1 FROM forgotten_episodes WHERE id=new.id)
+BEGIN SELECT RAISE(IGNORE); END;
+CREATE TRIGGER fence_text BEFORE INSERT ON text_lines
+WHEN EXISTS(SELECT 1 FROM forgotten_segments WHERE id=new.segment_id)
+BEGIN SELECT RAISE(IGNORE); END;
+CREATE TRIGGER fence_frame BEFORE INSERT ON frames
+WHEN EXISTS(SELECT 1 FROM forgotten_segments WHERE id=new.segment_id)
+BEGIN SELECT RAISE(IGNORE); END;
+CREATE TRIGGER fence_vector BEFORE INSERT ON segment_vectors
+WHEN EXISTS(SELECT 1 FROM forgotten_segments WHERE id=new.segment_id)
+BEGIN SELECT RAISE(IGNORE); END;
+CREATE TRIGGER fence_event BEFORE INSERT ON events
+WHEN EXISTS(SELECT 1 FROM deletions WHERE new.t_start<t_end AND (new.t_end>t_start OR new.t_start>=t_start)
+    AND (app_id IS NULL OR app_id=new.app_id))
+BEGIN SELECT RAISE(IGNORE); END;
+CREATE TRIGGER fence_action BEFORE INSERT ON actions
+WHEN EXISTS(SELECT 1 FROM deletions WHERE new.t>=t_start AND new.t<t_end AND (app_id IS NULL OR app_id=new.app_id))
+BEGIN SELECT RAISE(IGNORE); END;
+"#;

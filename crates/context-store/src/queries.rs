@@ -558,16 +558,12 @@ pub(crate) fn forget(
         },
         None => None,
     };
-    let segment_ids: Vec<i64> = {
-        let mut statement = connection.prepare_cached(
-            "SELECT id FROM segments WHERE t_start < ?2 AND t_end > ?1 AND (?3 IS NULL OR app_id = ?3)",
-        )?;
-        statement
-            .query_map(params![range.start.0, range.end.0, app_id], |row| {
-                row.get(0)
-            })?
-            .collect::<Result<_, _>>()?
-    };
+    let revision = crate::deletion::fence(connection, range, app_id)?;
+    let mut statement =
+        connection.prepare_cached("SELECT id FROM forgotten_segments WHERE revision=?1")?;
+    let segment_ids = statement
+        .query_map([revision], |row| row.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
     let mut outcome = ForgetOutcome::default();
     for id in &segment_ids {
         outcome.text_lines +=
@@ -585,14 +581,24 @@ pub(crate) fn forget(
     }
     outcome.actions += crate::memory::actions::forget_actions(connection, range, app_id)?;
     outcome.events += connection.execute(
-        "DELETE FROM events WHERE t_start < ?2 AND t_end > ?1 AND (?3 IS NULL OR app_id = ?3)",
+        "DELETE FROM events WHERE t_start < ?2 AND (t_end > ?1 OR t_start >= ?1) AND (?3 IS NULL OR app_id = ?3)",
         params![range.start.0, range.end.0, app_id],
     )? as u64;
     outcome.episodes_removed += connection.execute(
-        "DELETE FROM episodes WHERE id NOT IN (SELECT DISTINCT episode_id FROM segments WHERE episode_id IS NOT NULL)
+        "DELETE FROM episodes WHERE id IN (SELECT id FROM forgotten_episodes WHERE revision=?1)
+           AND id NOT IN (SELECT DISTINCT episode_id FROM segments WHERE episode_id IS NOT NULL)
+           AND id NOT IN (SELECT parent_id FROM episodes WHERE parent_id IS NOT NULL)
            AND level = 'task'",
-        [],
+        [revision],
     )? as u64;
+    if !segment_ids.is_empty() {
+        crate::deletion::rebuild(connection)?;
+    }
+    if outcome.actions > 0 {
+        connection.execute_batch(
+            "DELETE FROM procedures WHERE state='candidate'; DELETE FROM predictor;",
+        )?;
+    }
     Ok(outcome)
 }
 
@@ -608,8 +614,12 @@ pub(crate) fn resume_point(connection: &Connection) -> Result<ResumePoint, Store
         Ok(id.unsigned_abs())
     };
     Ok(ResumePoint {
-        next_segment: next_id("SELECT COALESCE(MAX(id), 0) + 1 FROM segments")?,
-        next_episode: next_id("SELECT COALESCE(MAX(id), 0) + 1 FROM episodes")?,
+        next_segment: next_id(
+            "SELECT MAX(COALESCE((SELECT MAX(id) FROM segments),0),COALESCE((SELECT MAX(id) FROM forgotten_segments),0))+1",
+        )?,
+        next_episode: next_id(
+            "SELECT MAX(COALESCE((SELECT MAX(id) FROM episodes),0),COALESCE((SELECT MAX(id) FROM forgotten_episodes),0))+1",
+        )?,
     })
 }
 

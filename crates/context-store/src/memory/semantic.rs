@@ -34,6 +34,17 @@ pub(crate) fn learn_from_segment(
     connection: &Connection,
     segment: &Segment,
 ) -> Result<LearnOutcome, StoreError> {
+    let id = segment.id.0 as i64;
+    if !connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM segments WHERE id=?1)",
+        [id],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(LearnOutcome {
+            entities: 0,
+            facts: 0,
+        });
+    }
     let lines = segment_lines(connection, segment.id)?;
     let learned = learn(
         segment,
@@ -49,7 +60,8 @@ pub(crate) fn learn_from_segment(
         ids.insert(entity.clone(), id);
     }
     for fact in &learned.facts {
-        record_fact(connection, &ids, fact, t)?;
+        let fact_id = record_fact(connection, &ids, fact, t)?;
+        connection.execute("INSERT INTO evidence(memory_kind,memory_id,source_kind,source_id,t) VALUES ('fact',?1,'segment',?2,?3)",params![fact_id,id.to_string(),t.0])?;
     }
     Ok(LearnOutcome {
         entities: u32::try_from(learned.entities.len()).unwrap_or(u32::MAX),

@@ -11,6 +11,8 @@ pub const DATABASE_FILE: &str = "context.db";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error("database needs a newer build")]
+    NewerSchema,
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
@@ -83,6 +85,23 @@ impl Store {
         &mut self.connection
     }
 
+    /// Monotonic revision of the last committed deletion.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn deletion_revision(&self) -> Result<u64, StoreError> {
+        let revision: i64 = self.connection.query_row(
+            "SELECT COALESCE(MAX(revision),0) FROM deletions",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(revision.unsigned_abs())
+    }
+
+    /// # Errors
+    ///
+    /// Fails on a database error.
     pub fn schema_version(&self) -> Result<usize, StoreError> {
         let version: i64 = self
             .connection

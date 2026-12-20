@@ -3,6 +3,7 @@
 //! transactions and read by anyone with the key. The key lives beside the database, readable by
 //! the owner only, and is the only thing that opens it.
 
+mod deletion;
 mod key;
 mod memory;
 mod migrations;
