@@ -111,7 +111,13 @@ impl CompositorBridge {
 fn run_forever(outlet: &Outlet, link: &CompositorLink, stop: &AtomicBool, connected: &AtomicBool) {
     while !stop.load(Ordering::Relaxed) {
         let outcome = run_once(outlet, link, stop, connected);
+        if link.single_use() && stop.load(Ordering::Relaxed) {
+            return;
+        }
         link.detach();
+        if link.single_use() {
+            return;
+        }
         match outcome {
             Ok(()) => return,
             Err(BridgeError::Bind(BindError::NotPresent)) => {

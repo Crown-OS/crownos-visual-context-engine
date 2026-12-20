@@ -33,6 +33,11 @@ exec unshare --user --map-root-user --mount --pid --fork --kill-child --mount-pr
 mount -t tmpfs tmpfs /mnt
 mkdir /mnt/upper /mnt/work
 cp "$2" /mnt/upper/crown-contextd
+if [ "$3" = private_history_disconnect ]; then
+    printf "%s\n" "#!/bin/sh" "echo nested-private-fixture" > /mnt/upper/zenity
+    chmod 0755 /mnt/upper/zenity
+    export VCGE_TEST_DIALOG=fixture
+fi
 chmod 0755 /mnt/upper /mnt/upper/crown-contextd
 mount -t overlay overlay -o "lowerdir=/usr/bin,upperdir=/mnt/upper,workdir=/mnt/work" /usr/bin
 mkdir /mnt/applications /mnt/applications-work

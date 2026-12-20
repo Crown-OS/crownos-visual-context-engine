@@ -454,3 +454,4 @@ fn integrated_engine_end_to_end() {
     let _ = fs::remove_dir_all(&root);
 }
 mod focused;
+mod private;

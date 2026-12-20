@@ -60,3 +60,19 @@ starts it, so it also stops when inferd stops. The ggml device modules are separ
 `ggml-vulkan`, `ggml-cuda` and `ggml-hip`. llama-server loads the modules that are installed.
 To use a different server, set `--llama-server <path>` or `CROWN_CONTEXT_LLAMA_SERVER`.
 
+
+### Private history (experimental)
+
+Keep the packaged service stopped during this test. Use a fresh, absolute state
+directory with mode 0700. Enable visual context and grant the engine scope.
+Run `crown-contextd --initialize-private-history --state-dir /absolute/path`
+once in an unlocked Wayland session. Enter a unique passphrase in the local
+Zenity dialog twice. Use at least 12 bytes. **If you lose the passphrase, you
+lose the history.** The service needs SQLCipher, setpriv and Zenity.
+
+Use `--private-history` with the same directory for each subsequent session.
+Locking the session, losing the engine grant or disconnecting the compositor
+ends the process. SQLCipher recovers the WAL at the next unlock. The service
+does not migrate an existing key and database. Leave old files closed.
+Use `--on-demand` for access without history. These options are mutually
+exclusive. The default service still uses the legacy store when enabled.

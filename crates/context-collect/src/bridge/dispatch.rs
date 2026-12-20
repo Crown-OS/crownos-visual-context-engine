@@ -60,6 +60,7 @@ impl Dispatch<CrownosContextManagerV1, ()> for BridgeState {
                     WEnum::Value(crownos_context_manager_v1::SessionState::Locked) => {
                         SessionState::Locked
                     }
+                    WEnum::Unknown(_) => SessionState::Locked,
                     _ => SessionState::Active,
                 };
                 state.link.set_locked(session == SessionState::Locked);
@@ -174,7 +175,12 @@ impl Dispatch<CrownosContextManagerV1, ()> for BridgeState {
                     state: task,
                 });
             }
-            Event::Done => state.initial_done = true,
+            Event::Done => {
+                if !state.initial_done {
+                    state.link.snapshot_ready();
+                }
+                state.initial_done = true;
+            }
             Event::Scope { scope } => {
                 let bits = match scope {
                     WEnum::Value(scope) => scope.bits(),

@@ -3,7 +3,6 @@
 //! memories of its document: earlier segments of the same document, keyword hits on its title,
 //! and its nearest vectors, fused by reciprocal rank. The result waits in shared memory.
 
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -68,7 +67,7 @@ pub(crate) struct Retrieval {
 
 impl Retrieval {
     pub(crate) fn spawn(
-        state_dir: PathBuf,
+        store: Store,
         inferd: Option<InferdClient>,
         shared: Arc<Mutex<Shared>>,
         writes: WriteHandle,
@@ -79,7 +78,7 @@ impl Retrieval {
             .name("context-retrieval".to_owned())
             .spawn({
                 let stop = Arc::clone(&stop);
-                move || run(&state_dir, inferd.as_ref(), &shared, &writes, &queue, &stop)
+                move || run(store, inferd.as_ref(), &shared, &writes, &queue, &stop)
             })?;
         Ok((
             Self {
@@ -107,20 +106,13 @@ struct Worker<'a> {
 }
 
 fn run(
-    state_dir: &Path,
+    store: Store,
     inferd: Option<&InferdClient>,
     shared: &Mutex<Shared>,
     writes: &WriteHandle,
     queue: &Receiver<RetrievalJob>,
     stop: &AtomicBool,
 ) {
-    let store = match Store::open_dir(state_dir) {
-        Ok(store) => store,
-        Err(error) => {
-            tracing::warn!(%error, "retrieval has no store; the context pack has no related memories");
-            return;
-        }
-    };
     let space = inferd.and_then(|inferd| inferd.embed_space().map(|space| space.to_string()));
     let mut revision = store.deletion_revision().ok();
     let mut index = BitIndex::default();

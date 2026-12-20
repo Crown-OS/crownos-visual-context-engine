@@ -1,0 +1,70 @@
+use super::*;
+use anyhow::Context;
+#[test]
+#[ignore = "run in the nested compositor namespace"]
+fn private_history_disconnect() -> anyhow::Result<()> {
+    assert_eq!(std::env::var("VCGE_TEST_DIALOG")?, "fixture");
+    let compositor_binary = std::env::var_os("VCGE_NESTED_COMPOSITOR").context("compositor")?;
+    assert_engine_is_this_build();
+    let root = test_root();
+    let runtime = private_directory(&root.join("run"));
+    let config = private_directory(&root.join("config"));
+    write_config(&config);
+    fs::write(
+        config.join("context_access.ron"),
+        grants(&std::env::current_exe()?, "Metadata, Text", true),
+    )?;
+    let (_bus, bus) = private_bus(&runtime);
+    let session = Session {
+        runtime: runtime.clone(),
+        config,
+        bus,
+    };
+    let mut compositor = Process::start(
+        "crownpositor",
+        session
+            .command(compositor_binary)
+            .env("CROWN_BACKEND", "winit")
+            .env("WORKSPACE", "headless")
+            .env("CROWN_XWAYLAND_SATELLITE", NO_X11_BRIDGE)
+            .env("WAYLAND_DISPLAY", parent_display()),
+        &root.join("compositor.log"),
+    );
+    let display = wait_for_socket(&runtime, Duration::from_secs(30));
+    let services = private_directory(&runtime.join("crownos"));
+    let state = root.join("history");
+    let mut daemon = Process::start(
+        "private history",
+        session
+            .client(ENGINE, &display)
+            .arg("--initialize-private-history")
+            .arg("--state-dir")
+            .arg(&state)
+            .arg("--socket-dir")
+            .arg(&services),
+        &root.join("contextd.log"),
+    );
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while !fs::read_to_string(root.join("contextd.log"))?.contains("serving the Context API") {
+        anyhow::ensure!(
+            daemon.child.try_wait()?.is_none() && Instant::now() < deadline,
+            "startup failed in {}",
+            root.display()
+        );
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(!state.join("key").exists());
+    let start = Instant::now();
+    compositor.child.kill()?;
+    while daemon.child.try_wait()?.is_none() {
+        anyhow::ensure!(
+            start.elapsed() < Duration::from_secs(2),
+            "daemon remained alive"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    eprintln!("compositor kill to exit {:?}", start.elapsed());
+    assert!(daemon.child.wait()?.success());
+    context_store::Store::unlock_private(&state, "nested-private-fixture")?.integrity_check()?;
+    Ok(())
+}

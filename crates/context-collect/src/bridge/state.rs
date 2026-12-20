@@ -81,10 +81,16 @@ impl BridgeState {
             );
             return;
         };
-        if outlet
-            .send(Observation::new(Timestamp::now(), kind))
-            .is_err()
-        {
+        if !self.link.collecting() {
+            return;
+        }
+        let observation = Observation::new(Timestamp::now(), kind);
+        if self.link.single_use() {
+            if outlet.try_send(observation).is_err() {
+                self.link.set_granted(0);
+                self.closed = true;
+            }
+        } else if outlet.send(observation).is_err() {
             self.closed = true;
         }
     }

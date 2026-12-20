@@ -2,7 +2,6 @@
 //! stores them, gives them to the next-action model and recalibrates the model. It runs on its
 //! own thread with its own connection, at most once a day and never on battery.
 
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -31,7 +30,7 @@ pub(crate) struct Consolidation {
 
 impl Consolidation {
     pub(crate) fn spawn(
-        state_dir: PathBuf,
+        store: Store,
         shared: Arc<Mutex<Shared>>,
         writes: WriteHandle,
     ) -> std::io::Result<Self> {
@@ -40,7 +39,7 @@ impl Consolidation {
             .name("context-consolidation".to_owned())
             .spawn({
                 let stop = Arc::clone(&stop);
-                move || run(&state_dir, &shared, &writes, &stop)
+                move || run(&store, &shared, &writes, &stop)
             })?;
         Ok(Self {
             stop,
@@ -56,7 +55,7 @@ impl Consolidation {
     }
 }
 
-fn run(state_dir: &Path, shared: &Mutex<Shared>, writes: &WriteHandle, stop: &AtomicBool) {
+fn run(store: &Store, shared: &Mutex<Shared>, writes: &WriteHandle, stop: &AtomicBool) {
     let mut next_run = Instant::now() + FIRST_RUN_AFTER;
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(STOP_POLL);
@@ -67,7 +66,7 @@ fn run(state_dir: &Path, shared: &Mutex<Shared>, writes: &WriteHandle, stop: &At
             next_run = Instant::now() + RETRY_EVERY;
             continue;
         }
-        match Store::open_dir(state_dir).and_then(|store| consolidate(&store, shared, writes)) {
+        match consolidate(store, shared, writes) {
             Ok(found) => tracing::info!(procedures = found, "consolidated the memories"),
             Err(error) => tracing::warn!(%error, "consolidation failed"),
         }

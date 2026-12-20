@@ -12,6 +12,7 @@ name = "crown-contextd"
 path = "src/main.rs"
 
 [dependencies]
+zeroize.workspace = true
 jiff = "0.2"
 context-core = { workspace = true }
 context-protocol = { workspace = true }

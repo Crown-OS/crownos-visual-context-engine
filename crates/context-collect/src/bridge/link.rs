@@ -35,6 +35,9 @@ pub struct CompositorLink {
 }
 
 struct LinkState {
+    session: Option<std::sync::mpsc::Sender<bool>>,
+    session_known: AtomicBool,
+    collecting: AtomicBool,
     windows: RwLock<WindowTable>,
     proxies: Mutex<HashMap<WindowIdent, CrownosContextWindowV1>>,
     connection: Mutex<Option<Connection>>,
@@ -60,6 +63,9 @@ impl Default for CompositorLink {
     fn default() -> Self {
         Self {
             shared: Arc::new(LinkState {
+                session: None,
+                session_known: AtomicBool::new(false),
+                collecting: AtomicBool::new(false),
                 windows: RwLock::default(),
                 proxies: Mutex::default(),
                 connection: Mutex::default(),
@@ -74,6 +80,45 @@ impl Default for CompositorLink {
 }
 
 impl CompositorLink {
+    /// Bind once. Send true on the first complete, unlocked engine snapshot,
+    /// then false on lock, loss of scope or disconnect.
+    pub fn single_session() -> (Self, std::sync::mpsc::Receiver<bool>) {
+        let (events, receiver) = std::sync::mpsc::channel();
+        let mut link = Self::default();
+        if let Some(state) = Arc::get_mut(&mut link.shared) {
+            state.session = Some(events);
+        }
+        (link, receiver)
+    }
+
+    /// Discard session observations until every history connection is open.
+    pub fn start_collection(&self) {
+        self.shared.collecting.store(true, Ordering::Release);
+    }
+
+    pub(super) fn collecting(&self) -> bool {
+        !self.single_use() || self.shared.collecting.load(Ordering::Acquire)
+    }
+
+    pub(super) fn single_use(&self) -> bool {
+        self.shared.session.is_some()
+    }
+
+    pub(super) fn snapshot_ready(&self) {
+        if let Some(events) = &self.shared.session {
+            let ready = self.shared.session_known.load(Ordering::Relaxed)
+                && self.is_observing()
+                && self.granted().contains(Scope::Engine);
+            let _ = events.send(ready);
+        }
+    }
+
+    fn invalidate_session(&self) {
+        if let Some(events) = &self.shared.session {
+            let _ = events.send(false);
+        }
+    }
+
     pub fn with_windows<R>(&self, read: impl FnOnce(&WindowTable) -> R) -> R {
         match self.shared.windows.read() {
             Ok(windows) => read(&windows),
@@ -115,6 +160,9 @@ impl CompositorLink {
 
     pub(super) fn set_granted(&self, scope: u32) {
         self.shared.granted.store(scope, Ordering::Relaxed);
+        if !self.granted().contains(Scope::Engine) {
+            self.invalidate_session();
+        }
     }
 
     /// The compositor connection while the bridge is bound.
@@ -176,7 +224,11 @@ impl CompositorLink {
     }
 
     pub(super) fn set_locked(&self, locked: bool) {
+        self.shared.session_known.store(true, Ordering::Relaxed);
         self.shared.locked.store(locked, Ordering::Relaxed);
+        if locked {
+            self.invalidate_session();
+        }
     }
 
     pub(super) fn attach(&self, connection: Connection) {
@@ -207,6 +259,36 @@ impl CompositorLink {
     pub(super) fn forget_proxy(&self, window: &WindowIdent) {
         if let Ok(mut proxies) = self.shared.proxies.lock() {
             proxies.remove(window);
+        }
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn require_complete_session_and_invalidate_on_loss() {
+        let (unknown, events) = CompositorLink::single_session();
+        unknown.set_granted(Scope::Engine.bits());
+        unknown.snapshot_ready();
+        assert_eq!(events.try_recv(), Ok(false));
+        for loss in [
+            |link: &CompositorLink| link.set_locked(true),
+            |link: &CompositorLink| link.set_granted(Scope::Text.bits()),
+            CompositorLink::detach,
+        ] {
+            let (link, events) = CompositorLink::single_session();
+            link.set_granted(Scope::Engine.bits());
+            link.set_locked(false);
+            link.snapshot_ready();
+            assert_eq!(events.try_recv(), Ok(true));
+            assert!(!link.collecting());
+            link.start_collection();
+            assert!(link.collecting());
+            loss(&link);
+            link.set_locked(false);
+            assert_eq!(events.try_recv(), Ok(false));
         }
     }
 }

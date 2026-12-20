@@ -20,6 +20,7 @@ mod pipeline;
 #[cfg(test)]
 mod pipeline_privacy_tests;
 mod prediction;
+mod private_history;
 mod resume;
 mod retention;
 mod retrieval;
@@ -57,6 +58,12 @@ const OBSERVATION_QUEUE: usize = 4_096;
 #[derive(Debug, Parser)]
 #[command(name = "crown-contextd", about, version)]
 struct Cli {
+    /// Create a new passphrase-protected history and serve this session.
+    #[arg(long, conflicts_with_all = ["replay","on_demand","private_history"])]
+    initialize_private_history: bool,
+    /// Unlock private history until lock or compositor disconnect.
+    #[arg(long, conflicts_with_all = ["replay","on_demand"])]
+    private_history: bool,
     /// Allow one focused terminal read per request. Leave all history closed.
     #[arg(long, conflicts_with = "replay")]
     on_demand: bool,
@@ -86,10 +93,18 @@ async fn main() -> Result<()> {
     if cli.on_demand {
         section.enabled = false;
     }
-    let link = if cli.replay.is_some() {
-        CompositorLink::with_engine_scope()
+    let private = cli.private_history || cli.initialize_private_history;
+    anyhow::ensure!(
+        !private || section.enabled,
+        "enable visual context before opening private history"
+    );
+    let (link, session) = if private {
+        let (link, events) = CompositorLink::single_session();
+        (link, Some(events))
+    } else if cli.replay.is_some() {
+        (CompositorLink::with_engine_scope(), None)
     } else {
-        CompositorLink::default()
+        (CompositorLink::default(), None)
     };
     let observes_the_compositor = cli.replay.is_none() && section.enabled;
     if !section.enabled && !cli.on_demand {
@@ -116,7 +131,7 @@ async fn main() -> Result<()> {
     }
     let mut server = match builder.verify_sender_per_frame(true).build() {
         Err(IpcError::Io(error))
-            if !cli.on_demand && error.kind() == std::io::ErrorKind::Unsupported =>
+            if !private && !cli.on_demand && error.kind() == std::io::ErrorKind::Unsupported =>
         {
             tracing::warn!(%error, "the kernel cannot check each sender; serving without it");
             let mut builder = ServiceBuilder::new(context_protocol::SERVICE);
@@ -132,22 +147,35 @@ async fn main() -> Result<()> {
     let browser_reports =
         browser::BrowserReports::new(observes_the_compositor.then(|| outlet.clone()));
     let state_dir = cli.state_dir.clone().unwrap_or_else(state_dir);
+    let private_bridge = if let Some(events) = session {
+        let bridge = CompositorBridge::spawn(outlet.clone(), link.clone())?;
+        private_history::guard(events)?;
+        Some(bridge)
+    } else {
+        None
+    };
     let (storage, writer, initial) = if section.enabled {
-        let reader = Store::open_dir(&state_dir).context("opening history")?;
+        let [reader, write_store, retrieval_store, consolidation_store] = if private {
+            private_history::open(&state_dir, cli.initialize_private_history)?
+        } else {
+            let open = || Store::open_dir(&state_dir);
+            [open()?, open()?, open()?, open()?]
+        };
         let (engine, actions) = resume::resumed(&reader).context("resuming history")?;
-        let writer = Writer::spawn(Store::open_dir(&state_dir)?).context("starting writer")?;
+        let writer = Writer::spawn(write_store).context("starting writer")?;
         let storage = api::Storage {
             reader,
             writes: writer.handle(),
         };
         (
             Some(storage),
-            Some(writer),
+            Some((writer, retrieval_store, consolidation_store)),
             Shared::resumed(engine, actions, true),
         )
     } else {
         (None, None, Shared::new(false))
     };
+    link.start_collection();
     let shared = Arc::new(Mutex::new(initial));
     let readings = RecentReadings::default();
     let accessibility = if observes_the_compositor {
@@ -164,7 +192,7 @@ async fn main() -> Result<()> {
     } else {
         None
     };
-    // The capture pipeline sets the exposure hook before the bridge first connects.
+    // Only the reconnecting bridge needs the exposure hook on a later bind.
     let retrieval_inferd = inferd.clone();
     let capturing = if let Some(inferd) = inferd {
         let (missed_reading_sender, missed_readings) = std::sync::mpsc::channel();
@@ -204,6 +232,7 @@ async fn main() -> Result<()> {
                 .spawn(move || replay(trace.observations, &outlet, speed))?;
             None
         }
+        None if private => private_bridge,
         None if !observes_the_compositor => None,
         None => Some(
             CompositorBridge::spawn(outlet, link.clone())
@@ -222,9 +251,9 @@ async fn main() -> Result<()> {
         })
     };
     let questions = events.clone();
-    let workers = if let Some(writer) = &writer {
+    let workers = if let Some((writer, retrieval_store, consolidation_store)) = writer {
         let (retrieval, retrieval_handle) = retrieval::Retrieval::spawn(
-            state_dir.clone(),
+            retrieval_store,
             retrieval_inferd,
             Arc::clone(&shared),
             writer.handle(),
@@ -243,13 +272,13 @@ async fn main() -> Result<()> {
             },
         )?;
         let consolidation = consolidation::Consolidation::spawn(
-            state_dir.clone(),
+            consolidation_store,
             Arc::clone(&shared),
             writer.handle(),
         )
         .context("starting the consolidation thread")?;
 
-        Some((consolidation, pipeline, retrieval))
+        Some((consolidation, pipeline, retrieval, writer))
     } else {
         None
     };
@@ -306,11 +335,11 @@ async fn main() -> Result<()> {
     }
     drop(accessibility);
     drop(handler);
-    if let Some((consolidation, pipeline, retrieval)) = workers {
+    if let Some((consolidation, pipeline, retrieval, writer)) = workers {
         consolidation.stop();
         pipeline.stop();
         retrieval.stop();
+        drop(writer);
     }
-    drop(writer);
     Ok(())
 }
