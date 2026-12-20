@@ -95,12 +95,6 @@ async fn main() -> Result<()> {
     rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
         .context("turning off core dumps and ptrace for this process")?;
     let policy = Arc::new(Policy::from_section(&section).context("reading visual_context.ron")?);
-    let state_dir = cli.state_dir.clone().unwrap_or_else(state_dir);
-    let writer = Writer::spawn(Store::open_dir(&state_dir).context("opening the store")?)
-        .context("starting the writer")?;
-    let reader = Store::open_dir(&state_dir).context("opening the store for reads")?;
-    tracing::info!(state_dir = %state_dir.display(), encrypted = Store::is_encrypted(), "store open");
-
     // Bind the socket before a thread starts, so a second instance stops before it observes.
     let mut builder = ServiceBuilder::new(context_protocol::SERVICE);
     if let Some(dir) = &cli.socket_dir {
@@ -121,12 +115,24 @@ async fn main() -> Result<()> {
     let (outlet, observations) = mpsc::sync_channel(OBSERVATION_QUEUE);
     let browser_reports =
         browser::BrowserReports::new(observes_the_compositor.then(|| outlet.clone()));
-    let (engine, next_actions) = resume::resumed(&reader).context("resuming from the store")?;
-    let shared = Arc::new(Mutex::new(Shared::resumed(
-        engine,
-        next_actions,
-        section.enabled,
-    )));
+    let state_dir = cli.state_dir.clone().unwrap_or_else(state_dir);
+    let (storage, writer, initial) = if section.enabled {
+        let reader = Store::open_dir(&state_dir).context("opening history")?;
+        let (engine, actions) = resume::resumed(&reader).context("resuming history")?;
+        let writer = Writer::spawn(Store::open_dir(&state_dir)?).context("starting writer")?;
+        let storage = api::Storage {
+            reader,
+            writes: writer.handle(),
+        };
+        (
+            Some(storage),
+            Some(writer),
+            Shared::resumed(engine, actions, true),
+        )
+    } else {
+        (None, None, Shared::new(false))
+    };
+    let shared = Arc::new(Mutex::new(initial));
     let readings = RecentReadings::default();
     let accessibility = if observes_the_compositor {
         let host = ContextHost::new(link.clone(), Arc::clone(&policy), Arc::clone(&shared));
@@ -182,6 +188,7 @@ async fn main() -> Result<()> {
                 .spawn(move || replay(trace.observations, &outlet, speed))?;
             None
         }
+        None if !observes_the_compositor => None,
         None => Some(
             CompositorBridge::spawn(outlet, link.clone())
                 .context("starting the compositor bridge")?,
@@ -199,31 +206,37 @@ async fn main() -> Result<()> {
         })
     };
     let questions = events.clone();
-    let (retrieval, retrieval_handle) = retrieval::Retrieval::spawn(
-        state_dir.clone(),
-        retrieval_inferd,
-        Arc::clone(&shared),
-        writer.handle(),
-    )
-    .context("starting the retrieval thread")?;
-    let pipeline = pipeline::spawn(
-        observations,
-        policy,
-        writer.handle(),
-        Arc::clone(&shared),
-        events,
-        link,
-        pipeline::Services {
-            capturing,
-            retrieval: Some(retrieval_handle),
-        },
-    )?;
-    let consolidation = consolidation::Consolidation::spawn(
-        state_dir.clone(),
-        Arc::clone(&shared),
-        writer.handle(),
-    )
-    .context("starting the consolidation thread")?;
+    let workers = if let Some(writer) = &writer {
+        let (retrieval, retrieval_handle) = retrieval::Retrieval::spawn(
+            state_dir.clone(),
+            retrieval_inferd,
+            Arc::clone(&shared),
+            writer.handle(),
+        )
+        .context("starting the retrieval thread")?;
+        let pipeline = pipeline::spawn(
+            observations,
+            policy,
+            writer.handle(),
+            Arc::clone(&shared),
+            events,
+            link,
+            pipeline::Services {
+                capturing,
+                retrieval: Some(retrieval_handle),
+            },
+        )?;
+        let consolidation = consolidation::Consolidation::spawn(
+            state_dir.clone(),
+            Arc::clone(&shared),
+            writer.handle(),
+        )
+        .context("starting the consolidation thread")?;
+
+        Some((consolidation, pipeline, retrieval))
+    } else {
+        None
+    };
 
     tracing::info!(
         service = context_protocol::SERVICE,
@@ -231,8 +244,7 @@ async fn main() -> Result<()> {
     );
     let handler = RefCell::new(api::Api::new(
         Arc::clone(&shared),
-        reader,
-        writer.handle(),
+        storage,
         bridge,
         grants.clone(),
         api_inlet,
@@ -270,9 +282,11 @@ async fn main() -> Result<()> {
     }
     drop(accessibility);
     drop(handler);
-    consolidation.stop();
-    pipeline.stop();
-    retrieval.stop();
+    if let Some((consolidation, pipeline, retrieval)) = workers {
+        consolidation.stop();
+        pipeline.stop();
+        retrieval.stop();
+    }
     drop(writer);
     Ok(())
 }

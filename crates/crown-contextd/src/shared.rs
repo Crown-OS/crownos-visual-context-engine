@@ -24,7 +24,6 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    #[cfg(test)]
     pub(crate) fn new(enabled: bool) -> Self {
         Self::resumed(Engine::default(), NextActions::default(), enabled)
     }

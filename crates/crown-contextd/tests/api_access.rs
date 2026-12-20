@@ -212,3 +212,45 @@ fn only_the_browser_host_may_send_browser_reports() -> anyhow::Result<()> {
     let _ = std::fs::remove_dir_all(&scratch);
     Ok(())
 }
+
+#[test]
+fn disabled_engine_serves_status_without_opening_history() -> anyhow::Result<()> {
+    let scratch = std::env::temp_dir().join(format!("context-disabled-{}", std::process::id()));
+    std::fs::create_dir(&scratch)?;
+    let state = scratch.join("history");
+    std::fs::create_dir(&state)?;
+    std::fs::write(state.join("key"), "invalid-key-must-never-load")?;
+    std::fs::write(scratch.join("visual_context.ron"), "(enabled: false)")?;
+    std::fs::write(
+        scratch.join("context_access.ron"),
+        grants(&std::env::current_exe()?, "Metadata, Text"),
+    )?;
+    let daemon = KilledOnDrop(
+        Command::new(env!("CARGO_BIN_EXE_crown-contextd"))
+            .arg("--state-dir")
+            .arg(&state)
+            .arg("--socket-dir")
+            .arg(&scratch)
+            .env("CROWN_CONFIG_DIR", &scratch)
+            .env("XDG_RUNTIME_DIR", &scratch)
+            .env("DBUS_SESSION_BUS_ADDRESS", NO_SESSION_BUS)
+            .env("WAYLAND_DISPLAY", NO_DISPLAY)
+            .spawn()?,
+    );
+    let socket = scratch.join(format!("{}.sock", context_protocol::SERVICE));
+    wait_until("disabled context socket", || socket.exists())?;
+    let mut client = Client::connect_in(&scratch)?;
+    let report = client.call_blocking::<status>(&status {}, Vec::new(), TIMEOUT)?;
+    assert!(!report.compositor_connected);
+    assert_eq!(report.observations_seen, 0);
+    let result = client.call_blocking::<current_context>(&current_context {}, Vec::new(), TIMEOUT);
+    assert!(matches!(result, Err(Error::Remote(error)) if error.code == RemoteError::UNAUTHORIZED));
+    drop(daemon);
+    assert_eq!(
+        std::fs::read_to_string(state.join("key"))?,
+        "invalid-key-must-never-load"
+    );
+    assert!(!state.join("context.db").exists());
+    std::fs::remove_dir_all(scratch)?;
+    Ok(())
+}

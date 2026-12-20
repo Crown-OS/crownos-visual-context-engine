@@ -57,10 +57,14 @@ fn command_run(report: CommandReport) -> Option<CommandRun> {
     })
 }
 
+pub(crate) struct Storage {
+    pub(crate) reader: Store,
+    pub(crate) writes: WriteHandle,
+}
+
 pub(crate) struct Api {
     shared: Arc<Mutex<Shared>>,
-    reader: Store,
-    writes: WriteHandle,
+    storage: Option<Storage>,
     bridge: Option<BridgeHandle>,
     grants: Grants,
     inlet: ApiInlet,
@@ -70,8 +74,7 @@ pub(crate) struct Api {
 impl Api {
     pub(crate) const fn new(
         shared: Arc<Mutex<Shared>>,
-        reader: Store,
-        writes: WriteHandle,
+        storage: Option<Storage>,
         bridge: Option<BridgeHandle>,
         grants: Grants,
         inlet: ApiInlet,
@@ -79,13 +82,18 @@ impl Api {
     ) -> Self {
         Self {
             shared,
-            reader,
-            writes,
+            storage,
             bridge,
             grants,
             inlet,
             browser,
         }
+    }
+
+    fn storage(&self) -> Result<&Storage, RemoteError> {
+        self.storage
+            .as_ref()
+            .ok_or_else(|| RemoteError::new(RemoteError::UNAUTHORIZED, "history disabled"))
     }
 
     /// The caller's scopes, after checking `scope`; a refusal is audited.
@@ -95,6 +103,9 @@ impl Api {
         action: &str,
         scope: Option<Scope>,
     ) -> Result<CallerScopes, RemoteError> {
+        if scope.is_some() {
+            self.storage()?;
+        }
         let scopes = self.grants.of(caller);
         let allowed = match scope {
             Some(scope) => scopes.require(scope),
@@ -118,7 +129,10 @@ impl Api {
     }
 
     fn audit(&self, actor: &str, action: &str, detail: String) {
-        let _ = self.writes.send(Write::Audit {
+        let Some(storage) = &self.storage else {
+            return;
+        };
+        let _ = storage.writes.send(Write::Audit {
             actor: actor.to_owned(),
             action: action.to_owned(),
             detail,
@@ -225,10 +239,12 @@ impl PeerHandler for Api {
             .map(|time| time.resolve(Timestamp::now(), TZ_OFFSET));
         let mut hits = Vec::new();
         let text_hits = self
+            .storage()?
             .reader
             .search_text(&query.text, limit)
             .map_err(|error| store_error(&error))?;
         let locator_hits = self
+            .storage()?
             .reader
             .search_locators(&query.text, limit)
             .map_err(|error| store_error(&error))?;
@@ -248,6 +264,7 @@ impl PeerHandler for Api {
                 continue;
             }
             let Some(row) = self
+                .storage()?
                 .reader
                 .segment(segment_id)
                 .map_err(|error| store_error(&error))?
@@ -305,6 +322,7 @@ impl PeerHandler for Api {
         self.authorize(caller, "timeline", Some(Scope::Text))?;
         let range = query.time.resolve(Timestamp::now(), TZ_OFFSET);
         let segments: Vec<SegmentView> = self
+            .storage()?
             .reader
             .segments_between(range, query.app_key.as_deref(), query.min_importance)
             .map_err(|error| store_error(&error))?
@@ -314,6 +332,7 @@ impl PeerHandler for Api {
         let episodes = match query.granularity {
             Granularity::Segment => Vec::new(),
             Granularity::Episode => self
+                .storage()?
                 .reader
                 .episodes_between(range)
                 .map_err(|error| store_error(&error))?
@@ -344,6 +363,7 @@ impl PeerHandler for Api {
         self.authorize(caller, "episode", Some(Scope::Text))?;
         let everything = context_core::TimeRange::new(Timestamp(0), Timestamp(i64::MAX));
         let Some(episode) = self
+            .storage()?
             .reader
             .episodes_between(everything)
             .map_err(|error| store_error(&error))?
@@ -355,6 +375,7 @@ impl PeerHandler for Api {
         let mut members = Vec::new();
         for segment in &episode.segments {
             if let Some(row) = self
+                .storage()?
                 .reader
                 .segment(*segment)
                 .map_err(|error| store_error(&error))?
@@ -373,6 +394,7 @@ impl PeerHandler for Api {
         self.authorize(caller, "explain", Some(Scope::Text))?;
         let evidence = match memory.kind {
             MemoryKind::Segment => self
+                .storage()?
                 .reader
                 .segment(context_core::SegmentId(memory.id))
                 .map_err(|error| store_error(&error))?
@@ -423,7 +445,8 @@ impl PeerHandler for Api {
                             "a preference value is picked, dismissed, ignored or cancelled",
                         )
                     })?;
-                self.writes
+                self.storage()?
+                    .writes
                     .send(Write::SuggestionOutcome {
                         action: assertion.key,
                         context_key: preference_context(assertion.project.as_deref()),
@@ -442,6 +465,7 @@ impl PeerHandler for Api {
                 })?;
                 let text = context_policy::redact_secrets(&assertion.value).into_owned();
                 let id = self
+                    .storage()?
                     .writes
                     .note(project, text, now)
                     .map_err(|error| store_error(&error))?;
@@ -465,6 +489,7 @@ impl PeerHandler for Api {
         let scopes = self.authorize(caller, "forget", Some(Scope::MemoryDelete))?;
         let range = request.time.resolve(Timestamp::now(), TZ_OFFSET);
         let outcome = self
+            .storage()?
             .writes
             .forget(range, request.app_key.clone())
             .map_err(|error| store_error(&error))?;
@@ -503,6 +528,7 @@ impl PeerHandler for Api {
         caller: Caller<'_>,
         report: context_protocol::BrowserReport,
     ) -> Result<(), RemoteError> {
+        self.storage()?;
         let key = self.grants.key_of(caller);
         if !crate::browser::may_report(&self.grants, key.as_ref()) {
             let actor = key.map_or_else(|| "unknown".to_owned(), |key| key.to_string());
@@ -558,7 +584,13 @@ impl PeerHandler for Api {
         };
         let preference_key = preference_context(snapshot.project());
         snapshot
-            .into_pack(&self.reader, &preference_key, with_text, budget_tokens, now)
+            .into_pack(
+                &self.storage()?.reader,
+                &preference_key,
+                with_text,
+                budget_tokens,
+                now,
+            )
             .map_err(|error| store_error(&error))
     }
 
@@ -567,6 +599,7 @@ impl PeerHandler for Api {
         caller: Caller<'_>,
         report: CommandReport,
     ) -> Result<(), RemoteError> {
+        self.storage()?;
         if !is_shell_hook(&self.grants, caller) {
             self.audit(
                 &self.grants.of(caller).actor(),
