@@ -12,6 +12,7 @@ use crate::{DATABASE_FILE, KEY_FILE, Store, StoreError, migrations, store::apply
 
 const STAGE: &str = ".migrating-v1";
 const APPROVED: &str = "approved";
+const RETIRED: &str = "retired.db";
 const SIDE_FILES: [&str; 3] = ["context.db-journal", "context.db-shm", "context.db-wal"];
 
 pub(crate) fn pending(root: &Path) -> bool {
@@ -101,8 +102,10 @@ fn prepare_stage(root: &Path, stage: &Path) -> Result<(), StoreError> {
         sync(stage)?;
     }
     check_mode(&owner, false)?;
+    if file_present(&stage.join(APPROVED))? || file_present(&stage.join(RETIRED))? {
+        return Err(StoreError::Private);
+    }
     for name in [
-        APPROVED,
         "context.db-journal",
         "context.db-wal",
         "context.db-shm",
@@ -167,13 +170,16 @@ fn stage_copy(root: &Path, stage: &Path, secret: &str) -> Result<Snapshot, Store
     }
     migrations::migrate(&target)?;
     drop(target);
-    let counts = inventory(&verified(&copy, secret)?)?;
+    let upgraded = inventory(&verified(&copy, secret)?)?;
+    if !counts.iter().all(|entry| upgraded.contains(entry)) {
+        return Err(StoreError::Private);
+    }
     sync(&copy)?;
     sync(stage)?;
     Ok(Snapshot {
         input,
         _source: source,
-        counts,
+        counts: upgraded,
     })
 }
 
@@ -204,10 +210,26 @@ impl Store {
         }
         let source = root.join(DATABASE_FILE);
         let marker = stage.join(APPROVED);
-        for name in SIDE_FILES {
-            file_present(&root.join(name))?;
+        let retired = stage.join(RETIRED);
+        if pending(root) {
+            check_mode(&stage, true)?;
         }
-        if file_present(&source)? {
+        let ready = file_present(&marker)? || file_present(&retired)?;
+        for name in SIDE_FILES {
+            if file_present(&root.join(name))? && ready {
+                return Err(StoreError::Private);
+            }
+        }
+        if ready {
+            // Never destroy the approved copy if an old client recreated a database.
+            if file_present(&source)? {
+                return Err(StoreError::Private);
+            }
+            inventory(&verified(&stage.join(DATABASE_FILE), secret)?)?;
+        } else {
+            if !file_present(&source)? {
+                return Err(StoreError::Private);
+            }
             let snapshot = stage_copy(root, &stage, secret)?;
             if !approve() {
                 return Err(StoreError::Private);
@@ -217,9 +239,18 @@ impl Store {
             if current.dev() != original.dev()
                 || current.ino() != original.ino()
                 || inventory(&verified(&stage.join(DATABASE_FILE), secret)?)? != snapshot.counts
+                || file_present(&retired)?
+                || file_present(&marker)?
             {
                 return Err(StoreError::Private);
             }
+            // The rename itself records approval. A crash cannot leave an approved
+            // transfer indistinguishable from a disposable partial copy.
+            io(fs::rename(&source, &retired))?;
+            sync(&stage)?;
+            sync(root)?;
+        }
+        if !file_present(&marker)? {
             let consent = io(OpenOptions::new()
                 .create_new(true)
                 .write(true)
@@ -227,12 +258,13 @@ impl Store {
                 .open(&marker))?;
             io(consent.sync_all())?;
             sync(&stage)?;
-            io(fs::remove_file(&source))?;
-            sync(root)?;
-        } else {
-            check_mode(&stage, true)?;
-            check_mode(&marker, false)?;
-            let _ = inventory(&verified(&stage.join(DATABASE_FILE), secret)?)?;
+        }
+        if file_present(&source)? {
+            return Err(StoreError::Private);
+        }
+        if file_present(&retired)? {
+            io(fs::remove_file(&retired))?;
+            sync(&stage)?;
         }
         let key = root.join(KEY_FILE);
         if file_present(&key)? {

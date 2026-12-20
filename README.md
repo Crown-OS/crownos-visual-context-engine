@@ -98,8 +98,10 @@ and checks integrity. It does not start collection or serve queries.
 authorizes their removal after verification. This cannot erase backups or
 guarantee physical erasure. If the command stops before completion, keep
 `.migrating-v1` intact. Repeat the same command with the same passphrase.
-If the source still exists, the command builds a new copy and asks again.
-After removal, it verifies the approved copy before it finishes the move.
+Before approval, a retry builds a new copy and asks again. After approval,
+a retry verifies the copy before it finishes the move. If another client
+recreates the legacy database after retirement, recovery stops. Keep both
+copies and the key intact. Stop all clients before you inspect the conflict.
 Normal opens stay blocked during recovery. A successful transfer leaves
 `private-v1` closed. Use `--private-history` for the next session.
 

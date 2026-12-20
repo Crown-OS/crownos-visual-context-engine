@@ -332,3 +332,6 @@ CREATE TRIGGER fence_action BEFORE INSERT ON actions
 WHEN EXISTS(SELECT 1 FROM deletions WHERE new.t>=t_start AND new.t<t_end AND (app_id IS NULL OR app_id=new.app_id))
 BEGIN SELECT RAISE(IGNORE); END;
 "#;
+
+#[cfg(all(test, feature = "sqlcipher"))]
+mod tests;

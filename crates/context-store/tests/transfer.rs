@@ -77,7 +77,23 @@ fn transfer_after_wal_crash_and_canceled_approval() -> Result {
     assert_eq!(payload, "fixture-98765");
     drop(store);
     fs::rename(root.join("private-v1"), root.join(".migrating-v1"))?;
+    let stage = root.join(".migrating-v1");
+    let bytes = fs::read(stage.join("context.db"))?;
+    let replacement = Store::open_dir(&fixture("replacement")?)?;
+    let directory = replacement.path().parent().ok_or("no parent")?.to_owned();
+    drop(replacement);
+    for name in ["context.db", "key"] {
+        fs::rename(directory.join(name), root.join(name))?;
+    }
+    assert!(Store::migrate_private(&root, PASS, || true).is_err());
+    assert_eq!(fs::read(stage.join("context.db"))?, bytes);
+    fs::remove_file(stage.join("approved"))?;
+    fs::rename(root.join("context.db"), stage.join("retired.db"))?;
+    assert!(Store::migrate_private(&root, "mistyped recovery password", || true).is_err());
+    assert!(stage.join("retired.db").exists() && root.join("key").exists());
     Store::migrate_private(&root, PASS, || false)?;
+    assert!(!root.join("private-v1/retired.db").exists());
+    fs::remove_dir_all(directory)?;
     Store::unlock_private(&root, PASS)?.integrity_check()?;
     fs::remove_dir_all(root)?;
     Ok(())
