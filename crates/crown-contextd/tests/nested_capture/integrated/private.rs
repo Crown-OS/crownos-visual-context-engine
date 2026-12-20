@@ -32,6 +32,7 @@ fn private_history_disconnect() -> anyhow::Result<()> {
     );
     let display = wait_for_socket(&runtime, Duration::from_secs(30));
     let services = private_directory(&runtime.join("crownos"));
+    migration(&session, &display, &services, &root)?;
     let _gtk = Process::start(
         "existing GTK window",
         session.client("python3", &display).args([
@@ -94,5 +95,83 @@ fn private_history_disconnect() -> anyhow::Result<()> {
     eprintln!("compositor kill to exit {:?}", start.elapsed());
     assert!(daemon.child.wait()?.success());
     context_store::Store::unlock_private(&state, "nested-private-fixture")?.integrity_check()?;
+    Ok(())
+}
+
+fn migration(
+    session: &Session,
+    display: &Path,
+    services: &Path,
+    root: &Path,
+) -> anyhow::Result<()> {
+    use context_store::Store;
+    let path = private_directory(&root.join("migration"));
+    let store = Store::open_dir(&path)?;
+    store.connection().execute(
+        "INSERT INTO events(kind,t_start,t_end,payload) VALUES('probe',1,2,'fixture')",
+        [],
+    )?;
+    drop(store);
+    let key = fs::read(path.join("key"))?;
+    let mut interrupted = Process::start(
+        "interrupted transfer",
+        session
+            .client(ENGINE, display)
+            .env("FIXTURE_REPLY", "wait")
+            .arg("--migrate-private-history")
+            .arg("--state-dir")
+            .arg(&path)
+            .arg("--socket-dir")
+            .arg(services),
+        &root.join("transfer.log"),
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !root.join("awaiting-approval").exists() {
+        anyhow::ensure!(
+            Instant::now() < deadline && interrupted.child.try_wait()?.is_none(),
+            "missing retirement dialog"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    interrupted.child.kill()?;
+    interrupted.child.wait()?;
+    assert_eq!(fs::read(path.join("key"))?, key);
+    assert!(Store::open_dir(&path).is_err());
+    for reply in ["mismatch", "decline", "approve"] {
+        let start = Instant::now();
+        let output = session
+            .client(ENGINE, display)
+            .env("FIXTURE_REPLY", reply)
+            .arg("--migrate-private-history")
+            .arg("--state-dir")
+            .arg(&path)
+            .arg("--socket-dir")
+            .arg(services)
+            .output()?;
+        eprintln!("migration {reply} {:?}", start.elapsed());
+        for bytes in [&output.stdout, &output.stderr] {
+            let log = String::from_utf8_lossy(bytes);
+            assert!(
+                !log.contains("nested-private-fixture") && !log.contains("serving the Context API")
+            );
+        }
+        if reply == "approve" {
+            anyhow::ensure!(
+                output.status.success(),
+                "approval failed in {}",
+                root.display()
+            );
+            assert!(!path.join("key").exists() && !path.join("context.db").exists());
+        } else {
+            assert!(!output.status.success());
+            assert_eq!(fs::read(path.join("key"))?, key);
+            assert!(path.join("context.db").exists());
+            assert!(path.join(".migrating-v1").exists());
+        }
+    }
+    assert_eq!(
+        Store::unlock_private(&path, "nested-private-fixture")?.count("events")?,
+        1
+    );
     Ok(())
 }

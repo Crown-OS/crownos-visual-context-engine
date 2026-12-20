@@ -73,9 +73,35 @@ lose the history.** The service needs SQLCipher, setpriv and Zenity.
 Use `--private-history` with the same directory for each subsequent session.
 Locking the session, losing the engine grant or disconnecting the compositor
 ends the process. SQLCipher recovers the WAL at the next unlock. The service
-does not migrate an existing key and database. Leave old files closed.
+never imports legacy data during normal startup.
 Use `--on-demand` for access without history. These options are mutually
 exclusive. The default service still uses the legacy store when enabled.
+
+### Move legacy history to private storage
+
+This operation is optional. To leave old files closed, use `--on-demand`.
+Stop the history daemon and all database clients first. Do not run older builds
+during or after the transfer. Use an absolute, owner-only directory (mode 0700)
+with its original database and key. Allow room for a second database and a
+rollback journal. In an unlocked session with an engine grant, run
+
+```sh
+crown-contextd --migrate-private-history --state-dir /absolute/path
+```
+
+Enter the new passphrase twice in the local dialog. The command checkpoints
+the legacy WAL and copies the database under an exclusive lock. It changes
+the key on the copy, reopens it with the passphrase, compares table counts
+and checks integrity. It does not start collection or serve queries.
+
+**Leave closed** keeps the original database and key. **Remove legacy copy**
+authorizes their removal after verification. This cannot erase backups or
+guarantee physical erasure. If the command stops before completion, keep
+`.migrating-v1` intact. Repeat the same command with the same passphrase.
+If the source still exists, the command builds a new copy and asks again.
+After removal, it verifies the approved copy before it finishes the move.
+Normal opens stay blocked during recovery. A successful transfer leaves
+`private-v1` closed. Use `--private-history` for the next session.
 
 ### On-demand user service
 

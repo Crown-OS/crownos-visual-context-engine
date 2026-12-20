@@ -34,7 +34,20 @@ mount -t tmpfs tmpfs /mnt
 mkdir /mnt/upper /mnt/work
 cp "$2" /mnt/upper/crown-contextd
 if [ "$3" = private_history_disconnect ]; then
-    printf "%s\n" "#!/bin/sh" "echo nested-private-fixture" > /mnt/upper/zenity
+    cat > /mnt/upper/zenity <<\DIALOG
+#!/bin/sh
+case "$*" in
+    *--question*--default-cancel*)
+        if [ "$FIXTURE_REPLY" = wait ]; then
+            touch "$VCGE_TEST_ROOT/awaiting-approval"
+            exec sleep 30
+        fi
+        test "$FIXTURE_REPLY" = approve ;;
+    *--password*Confirm*) if [ "$FIXTURE_REPLY" = mismatch ]; then echo wrong; else echo nested-private-fixture; fi ;;
+    *--password*) echo nested-private-fixture ;;
+    *) exit 1 ;;
+esac
+DIALOG
     chmod 0755 /mnt/upper/zenity
     export VCGE_TEST_DIALOG=fixture
 fi

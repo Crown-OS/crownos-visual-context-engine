@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use context_store::Store;
 use zeroize::Zeroizing;
 
-pub(crate) fn guard(events: Receiver<bool>) -> Result<()> {
+pub(crate) fn guard(events: Receiver<bool>, migrating: bool) -> Result<()> {
     ensure!(
         events.recv_timeout(Duration::from_secs(5)) == Ok(true),
         "private history needs an unlocked compositor and engine scope"
@@ -17,20 +17,26 @@ pub(crate) fn guard(events: Receiver<bool>) -> Result<()> {
         .spawn(move || {
             // Do not wait for inference or an outstanding SQLCipher transaction.
             // Process exit closes every handle. WAL recovery runs on the next unlock.
-            let _ = events.recv();
-            std::process::exit(0);
+            if events.recv().is_ok() {
+                std::process::exit(i32::from(migrating));
+            }
         })?;
     Ok(())
 }
 
-fn password(title: &str) -> Result<Zeroizing<Vec<u8>>> {
-    let output = Command::new("/usr/bin/setpriv")
+fn dialog() -> Command {
+    let mut command = Command::new("/usr/bin/setpriv");
+    command
         .args(["--pdeathsig", "KILL", "/usr/bin/zenity"])
-        .args(["--password", "--timeout=60", "--title", title])
+        .arg("--timeout=60")
         .env("GDK_BACKEND", "wayland")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()?;
+        .stderr(Stdio::null());
+    command
+}
+
+fn password(title: &str) -> Result<Zeroizing<Vec<u8>>> {
+    let output = dialog().args(["--password", "--title", title]).output()?;
     let mut bytes = Zeroizing::new(output.stdout);
     ensure!(
         output.status.success() && bytes.pop() == Some(b'\n'),
@@ -39,7 +45,7 @@ fn password(title: &str) -> Result<Zeroizing<Vec<u8>>> {
     Ok(bytes)
 }
 
-pub(crate) fn open(root: &Path, initialize: bool) -> Result<[Store; 4]> {
+fn passphrase(initialize: bool) -> Result<Zeroizing<Vec<u8>>> {
     let first = if initialize {
         let first = password("Create history passphrase (12+ bytes). Loss prevents recovery.")?;
         ensure!(
@@ -50,6 +56,45 @@ pub(crate) fn open(root: &Path, initialize: bool) -> Result<[Store; 4]> {
     } else {
         password("Unlock CrownOS private history")?
     };
+    Ok(first)
+}
+
+pub(crate) fn migrate(root: &Path) -> Result<()> {
+    let first = passphrase(true)?;
+    let secret = std::str::from_utf8(&first).map_err(|_| anyhow::anyhow!("invalid passphrase"))?;
+    let mut declined = false;
+    let outcome = Store::migrate_private(root, secret, || {
+        let message = format!(
+            "Verified the encrypted copy in {}. Remove the legacy database and key? \
+             The new passphrase will be required for access. This cannot be undone.",
+            root.display()
+        );
+        declined = !dialog()
+            .args([
+                "--question",
+                "--no-markup",
+                "--default-cancel",
+                "--title=Replace local history?",
+                "--ok-label=Remove legacy copy",
+                "--cancel-label=Leave closed",
+                "--text",
+                &message,
+            ])
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        !declined
+    });
+    ensure!(
+        !declined,
+        "migration paused, original retained. Run --migrate-private-history to resume"
+    );
+    outcome?;
+    Ok(())
+}
+
+pub(crate) fn open(root: &Path, initialize: bool) -> Result<[Store; 4]> {
+    let first = passphrase(initialize)?;
     let secret = std::str::from_utf8(&first).map_err(|_| anyhow::anyhow!("invalid passphrase"))?;
     connections(root, initialize, secret)
 }
@@ -74,10 +119,10 @@ mod tests {
     fn refuse_locked_and_disconnected_startup() -> Result<()> {
         let (events, receiver) = mpsc::channel();
         events.send(false)?;
-        assert!(guard(receiver).is_err());
+        assert!(guard(receiver, false).is_err());
         drop(events);
         let (_, closed) = mpsc::channel();
-        assert!(guard(closed).is_err());
+        assert!(guard(closed, false).is_err());
         Ok(())
     }
 
@@ -107,7 +152,7 @@ mod tests {
         if std::env::var_os("HISTORY_TEST_CHILD").is_some() {
             let (events, receiver) = mpsc::channel();
             events.send(true)?;
-            guard(receiver)?;
+            guard(receiver, false)?;
             println!("ready");
             std::io::stdout().flush()?;
             std::io::stdin().read_line(&mut String::new())?;

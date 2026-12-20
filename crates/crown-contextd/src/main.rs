@@ -59,6 +59,9 @@ const OBSERVATION_QUEUE: usize = 4_096;
 #[derive(Debug, Parser)]
 #[command(name = "crown-contextd", about, version)]
 struct Cli {
+    /// Copy an offline legacy store, verify it and ask before retiring the original.
+    #[arg(long, conflicts_with_all = ["private_history","initialize_private_history","on_demand","replay"])]
+    migrate_private_history: bool,
     /// Create a new passphrase-protected history and serve this session.
     #[arg(long, conflicts_with_all = ["replay","on_demand","private_history"])]
     initialize_private_history: bool,
@@ -94,9 +97,10 @@ async fn main() -> Result<()> {
     if cli.on_demand {
         section.enabled = false;
     }
-    let private = cli.private_history || cli.initialize_private_history;
+    let private =
+        cli.private_history || cli.initialize_private_history || cli.migrate_private_history;
     anyhow::ensure!(
-        !private || section.enabled,
+        !private || section.enabled || cli.migrate_private_history,
         "enable visual context before opening private history"
     );
     let (link, session) = if private {
@@ -107,8 +111,9 @@ async fn main() -> Result<()> {
     } else {
         (CompositorLink::default(), None)
     };
-    let observes_the_compositor = cli.replay.is_none() && section.enabled;
-    if !section.enabled && !cli.on_demand {
+    let observes_the_compositor =
+        cli.replay.is_none() && section.enabled && !cli.migrate_private_history;
+    if !section.enabled && !cli.on_demand && !cli.migrate_private_history {
         tracing::warn!(
             "visual_context is not enabled: the engine serves its API but keeps nothing it sees; \
              set `enabled: true` in visual_context.ron to observe"
@@ -150,11 +155,16 @@ async fn main() -> Result<()> {
     let state_dir = cli.state_dir.clone().unwrap_or_else(state_dir);
     let private_bridge = if let Some(events) = session {
         let bridge = CompositorBridge::spawn(outlet.clone(), link.clone())?;
-        private_history::guard(events)?;
+        private_history::guard(events, cli.migrate_private_history)?;
         Some(bridge)
     } else {
         None
     };
+    if cli.migrate_private_history {
+        private_history::migrate(&state_dir)?;
+        tracing::info!("migration complete, private history is closed");
+        return Ok(());
+    }
     let (storage, writer, initial) = if section.enabled {
         let [reader, write_store, retrieval_store, consolidation_store] = if private {
             private_history::open(&state_dir, cli.initialize_private_history)?
