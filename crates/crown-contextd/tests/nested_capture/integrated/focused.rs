@@ -33,10 +33,16 @@ fn focused_terminal_without_history() -> anyhow::Result<()> {
     let runtime = private_directory(&root.join("run"));
     let config = private_directory(&root.join("config"));
     write_config(&config);
-    fs::write(
-        config.join("context_access.ron"),
-        grants(&std::env::current_exe()?, "Metadata, Text", true),
-    )?;
+    let voice = std::env::var_os("SUJA_VOICE_TEST").map(PathBuf::from);
+    let mut access = grants(&std::env::current_exe()?, "Metadata, Text", true);
+    if let Some(path) = &voice {
+        let entry = format!(
+            "{:?}: (scopes: [Metadata, Text], expires: Never), ",
+            format!("exe:{}", path.canonicalize()?.display())
+        );
+        access = access.replacen("grants: {", &format!("grants: {{{entry}"), 1);
+    }
+    fs::write(config.join("context_access.ron"), access)?;
     let (_bus, bus) = private_bus(&runtime);
     let session = Session {
         runtime: runtime.clone(),
@@ -111,6 +117,17 @@ fn focused_terminal_without_history() -> anyhow::Result<()> {
     }
     samples.sort_unstable();
     eprintln!("focused read p50 {:?} p95 {:?}", samples[15], samples[28]);
+    if let Some(path) = voice {
+        let output = session
+            .client(path, &display)
+            .args(["spoken_terminal_roundtrip", "--ignored", "--nocapture"])
+            .output()?;
+        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        anyhow::ensure!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "voice test did not pass"
+        );
+    }
     assert!(!state.exists());
     Ok(())
 }
