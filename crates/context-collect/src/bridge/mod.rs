@@ -2,6 +2,8 @@
 //! turning events into observations. The global may not exist yet when the engine starts, so the
 //! thread waits for it to appear and reconnects if the compositor goes away.
 
+mod snapshot;
+pub use snapshot::FocusedRead;
 mod dispatch;
 mod link;
 mod state;
@@ -135,7 +137,7 @@ fn run_once(
         Ok::<_, BridgeError>((connection, globals, queue))
     })?;
     let handle = queue.handle();
-    let mut state = BridgeState::bind(&globals, &handle, outlet.clone(), link.clone())?;
+    let mut state = BridgeState::bind(&globals, &handle, Some(outlet.clone()), link.clone())?;
     if state.manager.version() < 2 {
         link.set_granted(Scope::Engine.bits());
     }

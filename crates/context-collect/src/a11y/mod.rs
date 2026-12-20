@@ -13,6 +13,8 @@
 //! The compositor turns the session switch `org.a11y.Status.IsEnabled` on at startup. The
 //! collector does not touch it.
 
+mod focused;
+pub use focused::read_focused;
 mod applications;
 mod backoff;
 mod calls;

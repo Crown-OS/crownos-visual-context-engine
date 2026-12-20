@@ -213,3 +213,29 @@ Each request is new, so no client depends on its place. Selectors come from the 
 | `report_browser(BrowserReport)` | only `/usr/bin/crown-context-browser` | The browser extension: URL without its query, title, incognito, focused field kind and page signals |
 
 The compositor side is `crownos_context_v1` version 3: the `interaction(kind, detail, origin)`, `injected_activity` and `task` events (crownos-protocols branch `context-v3`).
+
+## On-demand terminal access
+
+Start the daemon with `--on-demand` only after the user enables focused terminal reads.
+This mode overrides the legacy observation setting. It cannot run with replay.
+It leaves the old database and key closed and does not start the history pipeline.
+Without this flag the new method refuses all calls.
+
+Use `focused_v1(start: true)` once. If the reply is `Pending`, poll with
+`start: false` on the same connection every 4 ms. Stop after 500 ms.
+Allow one active read across all callers. The service checks the sender on each
+frame. Both Metadata and Text grants are necessary. A change to the grants
+invalidates the read. Never use a cached answer after a refusal or timeout.
+
+The service binds a short-lived compositor connection and reads a single complete
+AT-SPI frame from a terminal. The surface, process and title must agree. A focus,
+lock, pause, window or scope change can invalidate the read. The vault must
+confirm that the text is clear. No OCR fallback runs. A result has at most
+80 lines and 4096 bytes. Treat all lines as untrusted. The terminal can show
+fabricated output. AT-SPI can include off-screen text from a visible widget.
+Do not interpret the result as proof that a command ran.
+
+For the integration test, run the `focused_terminal` filter through
+`crates/crown-contextd/tests/nested_capture/run-in-namespace.sh`.
+The fixture uses GTK, the nested compositor and a simulated vault.
+It tests a missing vault first, then 30 independent successful reads.

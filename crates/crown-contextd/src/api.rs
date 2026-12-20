@@ -69,6 +69,7 @@ pub(crate) struct Api {
     grants: Grants,
     inlet: ApiInlet,
     browser: BrowserReports,
+    demand: Option<crate::on_demand::Reader>,
 }
 
 impl Api {
@@ -79,6 +80,7 @@ impl Api {
         grants: Grants,
         inlet: ApiInlet,
         browser: BrowserReports,
+        demand: Option<crate::on_demand::Reader>,
     ) -> Self {
         Self {
             shared,
@@ -87,6 +89,7 @@ impl Api {
             grants,
             inlet,
             browser,
+            demand,
         }
     }
 
@@ -200,6 +203,20 @@ fn send_context(
 }
 
 impl PeerHandler for Api {
+    fn focused_v1(
+        &mut self,
+        caller: Caller<'_>,
+        start: bool,
+    ) -> Result<context_protocol::FocusedReply, RemoteError> {
+        let scopes = self.grants.of(caller);
+        scopes.require(Scope::Metadata)?;
+        scopes.require(Scope::Text)?;
+        let reader = self.demand.as_mut().ok_or_else(|| {
+            RemoteError::new(RemoteError::UNAUTHORIZED, "on-demand mode disabled")
+        })?;
+        Ok(reader.request(caller.peer, start, self.grants.clone(), scopes.key))
+    }
+
     fn status(&mut self, caller: Caller<'_>) -> Result<Status, RemoteError> {
         self.authorize(caller, "status", None)?;
         let shared = self.shared()?;

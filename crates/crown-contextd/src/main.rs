@@ -15,6 +15,7 @@ mod context_pack;
 mod key_names;
 mod local_sensitivity;
 mod logging;
+mod on_demand;
 mod pipeline;
 #[cfg(test)]
 mod pipeline_privacy_tests;
@@ -56,6 +57,9 @@ const OBSERVATION_QUEUE: usize = 4_096;
 #[derive(Debug, Parser)]
 #[command(name = "crown-contextd", about, version)]
 struct Cli {
+    /// Allow one focused terminal read per request. Leave all history closed.
+    #[arg(long, conflicts_with = "replay")]
+    on_demand: bool,
     /// Replay a trace from context-eval instead of binding the compositor.
     #[arg(long)]
     replay: Option<PathBuf>,
@@ -79,13 +83,16 @@ async fn main() -> Result<()> {
         section.enabled = true;
         section.retention_days = 0;
     }
+    if cli.on_demand {
+        section.enabled = false;
+    }
     let link = if cli.replay.is_some() {
         CompositorLink::with_engine_scope()
     } else {
         CompositorLink::default()
     };
     let observes_the_compositor = cli.replay.is_none() && section.enabled;
-    if !section.enabled {
+    if !section.enabled && !cli.on_demand {
         tracing::warn!(
             "visual_context is not enabled: the engine serves its API but keeps nothing it sees; \
              set `enabled: true` in visual_context.ron to observe"
@@ -94,6 +101,13 @@ async fn main() -> Result<()> {
     let inferd = observes_the_compositor.then(|| InferdClient::new(cli.socket_dir.clone()));
     rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
         .context("turning off core dumps and ptrace for this process")?;
+    let demand = if cli.on_demand {
+        let mut rules = section.clone();
+        rules.enabled = true;
+        Some(on_demand::Reader::new(Policy::from_section(&rules)?))
+    } else {
+        None
+    };
     let policy = Arc::new(Policy::from_section(&section).context("reading visual_context.ron")?);
     // Bind the socket before a thread starts, so a second instance stops before it observes.
     let mut builder = ServiceBuilder::new(context_protocol::SERVICE);
@@ -101,7 +115,9 @@ async fn main() -> Result<()> {
         builder = builder.directory(dir);
     }
     let mut server = match builder.verify_sender_per_frame(true).build() {
-        Err(IpcError::Io(error)) if error.kind() == std::io::ErrorKind::Unsupported => {
+        Err(IpcError::Io(error))
+            if !cli.on_demand && error.kind() == std::io::ErrorKind::Unsupported =>
+        {
             tracing::warn!(%error, "the kernel cannot check each sender; serving without it");
             let mut builder = ServiceBuilder::new(context_protocol::SERVICE);
             if let Some(dir) = &cli.socket_dir {
@@ -249,6 +265,7 @@ async fn main() -> Result<()> {
         grants.clone(),
         api_inlet,
         browser_reports,
+        demand,
     ));
     let parked = RefCell::new(Parked::default());
     let mut outbox = outbox;

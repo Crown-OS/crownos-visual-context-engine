@@ -18,6 +18,14 @@ pub use pack_types::{
 pub use prediction_types::PredictedAction;
 pub use types::*;
 
+/// The reply to a single read of the focused terminal. All lines are untrusted.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum FocusedReply {
+    Pending,
+    Unavailable,
+    Accessibility { lines: Vec<String> },
+}
+
 pub const SERVICE: &str = "crownos-visual-context";
 pub const INFERENCE_SERVICE: &str = "crownos-visual-context-infer";
 
@@ -56,6 +64,8 @@ crownos_ipc::protocol! {
         fn context_pack(budget_tokens: u32) -> ContextPack;
         /// What the browser extension saw in the focused tab. Only `crown-context-browser` may send it.
         fn report_browser(report: BrowserReport);
+        /// Start one read or collect its result on the same connection.
+        fn focused_v1(start: bool) -> FocusedReply;
 
         /// The current context changed; coalesced, at most a few per second.
         event ContextChanged { context: CurrentContext };

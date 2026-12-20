@@ -32,9 +32,10 @@ impl WindowData {
 
 pub(super) struct BridgeState {
     pub(super) manager: CrownosContextManagerV1,
-    pub(super) outlet: Outlet,
+    pub(super) outlet: Option<Outlet>,
     pub(super) link: CompositorLink,
     pub(super) initial_done: bool,
+    pub(super) invalidated: bool,
     closed: bool,
     pub(super) revoked: bool,
 }
@@ -53,7 +54,7 @@ impl BridgeState {
     pub(super) fn bind(
         globals: &GlobalList,
         handle: &QueueHandle<Self>,
-        outlet: Outlet,
+        outlet: Option<Outlet>,
         link: CompositorLink,
     ) -> Result<Self, BridgeError> {
         let manager: CrownosContextManagerV1 = globals.bind(handle, 1..=3, ())?;
@@ -62,14 +63,25 @@ impl BridgeState {
             outlet,
             link,
             initial_done: false,
+            invalidated: false,
             closed: false,
             revoked: false,
         })
     }
 
     pub(super) fn emit(&mut self, kind: ObservationKind) {
-        if self
-            .outlet
+        let Some(outlet) = &self.outlet else {
+            self.invalidated |= matches!(
+                kind,
+                ObservationKind::Session(_)
+                    | ObservationKind::Paused { .. }
+                    | ObservationKind::Focus(_)
+                    | ObservationKind::WindowChanged(_)
+                    | ObservationKind::WindowClosed(_)
+            );
+            return;
+        };
+        if outlet
             .send(Observation::new(Timestamp::now(), kind))
             .is_err()
         {

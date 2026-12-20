@@ -9,7 +9,10 @@ mod redaction;
 mod shell_hook;
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{
+    Arc, RwLock,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::{Duration, Instant, SystemTime};
 
 use crownos_config::schema::{
@@ -32,6 +35,7 @@ pub(crate) use shell_hook::is_shell_hook;
 /// replaced when the file changes.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Grants {
+    generation: Arc<AtomicU64>,
     access: Arc<RwLock<ContextAccess>>,
     /// Answers the user gave without remembering them; they last until the
     /// grants change or contextd stops.
@@ -97,11 +101,16 @@ impl Grants {
 
     pub(crate) fn from_access(access: ContextAccess) -> Self {
         Self {
+            generation: Arc::default(),
             access: Arc::new(RwLock::new(access)),
             answered: Arc::default(),
             cooldown: Arc::default(),
             keys: Arc::default(),
         }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
     }
 
     /// Takes the new file. Answers given without remembering end with it,
@@ -113,6 +122,7 @@ impl Grants {
         if let Ok(mut answered) = self.answered.write() {
             answered.clear();
         }
+        self.generation.fetch_add(1, Ordering::Release);
     }
 
     /// The decision for a caller; one that cannot be named is refused.

@@ -254,3 +254,60 @@ fn disabled_engine_serves_status_without_opening_history() -> anyhow::Result<()>
     std::fs::remove_dir_all(scratch)?;
     Ok(())
 }
+
+#[test]
+fn on_demand_never_opens_legacy_history() -> anyhow::Result<()> {
+    use context_protocol::{FocusedReply, context::focused_v1};
+    let scratch = std::env::temp_dir().join(format!("context-ondemand-{}", std::process::id()));
+    std::fs::create_dir(&scratch)?;
+    let state = scratch.join("history");
+    std::fs::write(scratch.join("visual_context.ron"), "(enabled: true)")?;
+    std::fs::write(
+        scratch.join("context_access.ron"),
+        grants(&std::env::current_exe()?, "Metadata, Text"),
+    )?;
+    let daemon = KilledOnDrop(
+        Command::new(env!("CARGO_BIN_EXE_crown-contextd"))
+            .arg("--on-demand")
+            .arg("--state-dir")
+            .arg(&state)
+            .arg("--socket-dir")
+            .arg(&scratch)
+            .env("CROWN_CONFIG_DIR", &scratch)
+            .env("XDG_RUNTIME_DIR", &scratch)
+            .env("DBUS_SESSION_BUS_ADDRESS", NO_SESSION_BUS)
+            .env("WAYLAND_DISPLAY", NO_DISPLAY)
+            .spawn()?,
+    );
+    let socket = scratch.join(format!("{}.sock", context_protocol::SERVICE));
+    wait_until("one-shot socket", || socket.exists())?;
+    let mut client = Client::connect_in(&scratch)?;
+    let mut stranger = Client::connect_in(&scratch)?;
+    let call = |client: &mut Client, start| {
+        client.call_blocking::<focused_v1>(&focused_v1 { start }, Vec::new(), TIMEOUT)
+    };
+    assert_eq!(call(&mut client, true)?, FocusedReply::Pending);
+    assert_eq!(call(&mut stranger, false)?, FocusedReply::Unavailable);
+    wait_until("request to fail without a display", || {
+        matches!(call(&mut client, false), Ok(FocusedReply::Unavailable))
+    })?;
+    assert_eq!(call(&mut client, false)?, FocusedReply::Unavailable);
+    assert!(
+        matches!(client.call_blocking::<current_context>(&current_context{},Vec::new(),TIMEOUT),Err(Error::Remote(error)) if error.code == RemoteError::UNAUTHORIZED)
+    );
+    if std::env::var_os("VCE_BENCH_SOCKET").is_some() {
+        let mut times = Vec::new();
+        for _ in 0..10000 {
+            let start = Instant::now();
+            let mut other = Client::connect_in(&scratch)?;
+            assert_eq!(call(&mut other, false)?, FocusedReply::Unavailable);
+            times.push(start.elapsed());
+        }
+        times.sort_unstable();
+        eprintln!("socket p50 {:?} p99 {:?}", times.get(5000), times.get(9900));
+    }
+    drop(daemon);
+    assert!(!state.exists());
+    std::fs::remove_dir_all(scratch)?;
+    Ok(())
+}

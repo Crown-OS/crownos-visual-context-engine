@@ -15,7 +15,7 @@ mod window_table;
 
 pub use bridge::{
     BridgeError, BridgeHandle, CompositorBridge, CompositorLink, ExposureHook, ExposureRefused,
-    Outlet, SensitiveReason,
+    FocusedRead, Outlet, SensitiveReason,
 };
 pub use replay::replay;
 pub use window_table::WindowTable;

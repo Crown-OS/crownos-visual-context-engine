@@ -181,6 +181,7 @@ impl Dispatch<CrownosContextManagerV1, ()> for BridgeState {
                     WEnum::Unknown(bits) => bits,
                 };
                 tracing::info!(scope = bits, "the compositor granted a context scope");
+                state.invalidated = true;
                 state.link.set_granted(bits);
             }
             Event::Revoked { .. } => {

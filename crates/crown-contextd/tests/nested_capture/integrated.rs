@@ -453,3 +453,4 @@ fn integrated_engine_end_to_end() {
     assert_no_pixels_on_disk(&root, &state, started, RUN_LENGTH, &control);
     let _ = fs::remove_dir_all(&root);
 }
+mod focused;

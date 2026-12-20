@@ -262,7 +262,10 @@ mod tests {
         let readings = RecentReadings::default();
         let _reader = readings.connect_reader();
         readings.record_without_application(&record("a", 1));
-        let since = Timestamp(Timestamp::now().0 + 1);
+        if let Ok(mut state) = readings.shared.readings.lock() {
+            state.by_window.clear();
+        }
+        let since = Timestamp::now();
         readings.request(&record("a", 1));
         assert_eq!(
             readings.latest(&window("a"), since),
