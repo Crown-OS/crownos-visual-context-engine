@@ -76,3 +76,13 @@ ends the process. SQLCipher recovers the WAL at the next unlock. The service
 does not migrate an existing key and database. Leave old files closed.
 Use `--on-demand` for access without history. These options are mutually
 exclusive. The default service still uses the legacy store when enabled.
+
+### On-demand user service
+
+For focused terminal access, use `crown-contextd-on-demand.service` in an
+unlocked graphical session. Enable only one context service. The on-demand
+unit conflicts with the history daemon and the inference worker. It owns the
+same API socket. It has no storage directory and starts no model worker.
+Give the approved executable Metadata and Text access. Keep the secrets
+vault unlocked. A missing grant, unsupported terminal or unavailable
+accessibility tree prevents the read. Stop the service to close the API.

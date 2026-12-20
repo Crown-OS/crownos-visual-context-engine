@@ -1,0 +1,31 @@
+[Unit]
+Description=CrownOS focused terminal access without history
+PartOf=graphical-session.target
+After=graphical-session.target crown-contextd.service
+Conflicts=crown-contextd.service crown-context-inferd.service crown-context-inferd.socket
+ConditionPathExists=!/run/archiso
+
+[Service]
+Type=simple
+ExecStartPre=/bin/sh -c 'test -n "$WAYLAND_DISPLAY"'
+ExecStart=/usr/bin/crown-contextd --on-demand
+UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=crownos
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+UMask=0077
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+SystemCallFilter=@system-service
+MemoryHigh=256M
+LimitCORE=0
+MemorySwapMax=0
+MemoryZSwapMax=0
+
+[Install]
+WantedBy=graphical-session.target

@@ -20,7 +20,8 @@ license=('MIT OR Apache-2.0')
 # package, started through setpriv of util-linux.
 depends=(glibc gcc-libs openssl brotli zlib zstd systemd at-spi2-core llama-cpp util-linux)
 makedepends=(cargo)
-optdepends=('onnxruntime-cpu: OCR and text embeddings on the CPU (ONNX Runtime 1.18 or newer)'
+optdepends=('zenity: unlock private history'
+            'onnxruntime-cpu: OCR and text embeddings on the CPU (ONNX Runtime 1.18 or newer)'
             'onnxruntime-cuda: OCR and text embeddings on NVIDIA GPUs (ONNX Runtime 1.18 or newer)'
             'ggml-vulkan: llama.cpp models on AMD, Intel and NVIDIA GPUs through Vulkan'
             'ggml-cuda: llama.cpp models on NVIDIA GPUs through CUDA'
@@ -52,7 +53,7 @@ package() {
   install -Dm644 packaging/native-messaging/firefox.json "$pkgdir/usr/lib/mozilla/native-messaging-hosts/org.crownos.context.json"
   install -Dm644 browser-extension/{manifest.json,background.js,content.js,README.md} -t "$pkgdir/usr/share/crownos/browser-extension"
   # The socket unit stays out until crown-contextd accepts a listener from LISTEN_FDS.
-  install -Dm644 packaging/systemd/crown-contextd.service -t "$pkgdir/usr/lib/systemd/user"
+  install -Dm644 packaging/systemd/crown-contextd{,-on-demand}.service -t "$pkgdir/usr/lib/systemd/user"
   # The fish hook is on by default: fish reads vendor_conf.d on its own. bash and zsh users
   # source their hook from ~/.bashrc or ~/.zshrc.
   install -Dm644 packaging/shell/crown-context.fish -t "$pkgdir/usr/share/fish/vendor_conf.d"

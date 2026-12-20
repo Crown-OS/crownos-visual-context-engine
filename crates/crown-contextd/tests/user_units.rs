@@ -20,6 +20,7 @@
 //! ```
 
 use std::fs;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -79,13 +80,18 @@ struct UserManager {
 }
 
 impl UserManager {
-    fn start(root: &Path) -> Self {
-        let runtime = root.join("run");
+    fn start(root: &Path) -> std::io::Result<Self> {
+        // A full worktree path can exceed the AF_UNIX path limit.
+        let runtime = PathBuf::from(format!(
+            "/run/user/{}/vcge-runtime-{}",
+            rustix::process::geteuid().as_raw(),
+            std::process::id()
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&runtime)?;
         let units = root.join("units");
-        for directory in [&runtime, &units, &root.join("home")] {
-            fs::create_dir_all(directory).unwrap();
+        for directory in [&units, &root.join("home")] {
+            fs::create_dir_all(directory)?;
         }
-        rustix::fs::chmod(&runtime, rustix::fs::Mode::from_raw_mode(0o700)).unwrap();
         for target in TARGETS {
             fs::write(
                 units.join(format!("{target}.target")),
@@ -118,19 +124,19 @@ impl UserManager {
             .env("SYSTEMD_UNIT_PATH", &units)
             .stdin(Stdio::null())
             .stdout(fs::File::create(root.join("manager.log")).unwrap())
-            .stderr(Stdio::null())
+            .stderr(fs::File::create(root.join("manager.err"))?)
             .spawn()
             .unwrap();
         eprintln!("the private user manager runs as PID {}", manager.id());
         let private = runtime.join("systemd/private");
         wait_until("the user manager", || private.exists());
-        Self {
+        Ok(Self {
             root: root.to_owned(),
             runtime,
             units,
             cgroup,
             manager,
-        }
+        })
     }
 
     fn systemctl(&self, arguments: &[&str]) -> bool {
@@ -198,12 +204,14 @@ impl Drop for UserManager {
     fn drop(&mut self) {
         self.systemctl(&[
             "stop",
+            "crown-contextd-on-demand.service",
             "crown-contextd.service",
             "crown-context-inferd.service",
             "crown-context-inferd.socket",
         ]);
         let _ = self.manager.kill();
         let _ = self.manager.wait();
+        let _ = fs::remove_dir_all(&self.runtime);
         let mut cgroups: Vec<PathBuf> = walk(&self.cgroup);
         cgroups.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
         for cgroup in cgroups {
@@ -249,7 +257,7 @@ fn status_of(runtime: &Path) -> Result<(), Error> {
 
 #[test]
 #[ignore = "needs systemd; starts a private user manager"]
-fn the_packaged_units_identify_their_peers() {
+fn the_packaged_units_identify_their_peers() -> std::io::Result<()> {
     // Not in /tmp: the inferd unit has its own /tmp, which would hide the state directory for
     // a reason other than the one under test.
     let root =
@@ -273,7 +281,7 @@ fn the_packaged_units_identify_their_peers() {
     assert!(inferd.is_file(), "build crown-context-inferd first");
     let registry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models/registry.ron");
 
-    let manager = UserManager::start(&root);
+    let manager = UserManager::start(&root)?;
     let no_display = Path::new("/nonexistent/wayland-0");
     let no_bus = Path::new("unix:path=/nonexistent/bus");
     manager.install(
@@ -301,15 +309,46 @@ fn the_packaged_units_identify_their_peers() {
             &root.join("inferd.log"),
         ),
     );
+    let demand = "crown-contextd-on-demand.service";
+    let unit = packaged_unit(demand);
+    assert!(unit.contains("ExecStart=/usr/bin/crown-contextd --on-demand"));
+    assert!(!unit.contains("StateDirectory=") && !unit.contains("CacheDirectory="));
+    manager.install(
+        demand,
+        &service_lines(
+            &contextd,
+            "--on-demand",
+            &[
+                ("WAYLAND_DISPLAY", no_display),
+                ("DBUS_SESSION_BUS_ADDRESS", no_bus),
+                ("CROWN_CONFIG_DIR", &config),
+            ],
+            &root.join("on-demand.log"),
+        ),
+    );
     manager.install("crown-context-inferd.socket", "");
     assert!(manager.systemctl(&["daemon-reload"]));
+    let start = Instant::now();
+    assert!(manager.systemctl(&["start", demand]));
+    wait_until("on-demand API", || status_of(&manager.runtime).is_ok());
+    eprintln!("on-demand unit to first status {:?}", start.elapsed());
+    assert!(
+        !manager
+            .root
+            .join("home/.local/state/crownos/context")
+            .exists()
+    );
+    assert!(!manager.systemctl(&["is-active", "--quiet", "crown-context-inferd.socket"]));
+    assert!(manager.systemctl(&["stop", demand]));
     assert!(manager.systemctl(&["start", "crown-context-inferd.socket"]));
     assert!(manager.systemctl(&["start", "crown-contextd.service"]));
 
     let socket = manager
         .runtime
         .join(format!("crownos/{}.sock", context_protocol::SERVICE));
-    wait_until("the context socket", || socket.exists());
+    wait_until("the context socket", || {
+        socket.exists() && status_of(&manager.runtime).is_ok()
+    });
     status_of(&manager.runtime).expect("contextd did not identify this test");
     eprintln!("contextd identified this test and answered");
 
@@ -372,4 +411,5 @@ fn the_packaged_units_identify_their_peers() {
         .arg(&root)
         .status();
     let _ = fs::remove_dir_all(&root);
+    Ok(())
 }
