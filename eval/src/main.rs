@@ -15,6 +15,19 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Write a replay trace and a separate Suja eval-context fixture.
+    Terminal {
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long)]
+        ocr: bool,
+        #[arg(long)]
+        switch_focus: bool,
+        #[arg(long)]
+        cases: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Write a synthetic trace.
     Generate {
         #[arg(long, default_value_t = 1)]
@@ -43,12 +56,29 @@ impl From<ScenarioArg> for Scenario {
 }
 
 fn main() -> Result<()> {
-    let Command::Generate {
-        seed,
-        scenario,
-        out,
-    } = Cli::parse().command;
-    let trace = generate(scenario.into(), seed);
+    let (trace, out) = match Cli::parse().command {
+        Command::Generate {
+            seed,
+            scenario,
+            out,
+        } => (generate(scenario.into(), seed), out),
+        Command::Terminal {
+            seed,
+            ocr,
+            switch_focus,
+            cases,
+            out,
+        } => {
+            anyhow::ensure!(
+                out.as_ref() != Some(&cases),
+                "use separate trace and case files"
+            );
+            let (trace, scene) = context_eval::terminal::generate(seed, ocr, switch_focus);
+            std::fs::write(&cases, ron::to_string(std::slice::from_ref(&scene))?)
+                .context("write Suja fixture")?;
+            (trace, out)
+        }
+    };
     let json = trace.to_json().context("rendering the trace")?;
     match out {
         Some(path) => {

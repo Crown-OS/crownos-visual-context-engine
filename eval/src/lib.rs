@@ -5,6 +5,7 @@
 mod gold;
 pub mod pixel_scan;
 mod scenario;
+pub mod terminal;
 mod trace;
 mod util;
 
