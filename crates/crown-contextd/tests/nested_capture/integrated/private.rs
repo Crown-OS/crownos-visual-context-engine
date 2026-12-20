@@ -32,6 +32,14 @@ fn private_history_disconnect() -> anyhow::Result<()> {
     );
     let display = wait_for_socket(&runtime, Duration::from_secs(30));
     let services = private_directory(&runtime.join("crownos"));
+    let _gtk = Process::start(
+        "existing GTK window",
+        session.client("python3", &display).args([
+            "-c", GTK_PROBE, GTK_APP_ID, GTK_TITLE, GTK_LABEL, GTK_BODY, "fixture", "60000",
+        ]),
+        &root.join("existing.log"),
+    );
+    std::thread::sleep(Duration::from_secs(2));
     let state = root.join("history");
     let mut daemon = Process::start(
         "private history",
@@ -54,6 +62,26 @@ fn private_history_disconnect() -> anyhow::Result<()> {
         std::thread::sleep(Duration::from_millis(30));
     }
     assert!(!state.join("key").exists());
+    let start = Instant::now();
+    let store = context_store::Store::unlock_private(&state, "nested-private-fixture")?;
+    loop {
+        let seen: bool = store.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM apps WHERE app_id = ?1)",
+            [GTK_APP_ID],
+            |row| row.get(0),
+        )?;
+        if seen {
+            break;
+        }
+        anyhow::ensure!(
+            start.elapsed() < Duration::from_secs(5),
+            "no existing window in {}",
+            root.display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(store);
+    eprintln!("existing window visible after {:?}", start.elapsed());
     let start = Instant::now();
     compositor.child.kill()?;
     while daemon.child.try_wait()?.is_none() {

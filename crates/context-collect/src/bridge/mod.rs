@@ -151,6 +151,11 @@ fn run_once(
     connected.store(true, Ordering::Relaxed);
     tracing::info!("bound crownos_context_manager_v1");
     while !stop.load(Ordering::Relaxed) {
+        if state.needs_snapshot() {
+            // Drain changes from the unlock dialog before publishing current windows.
+            queue.roundtrip(&mut state)?;
+            state.begin_collection();
+        }
         dispatch_within(&mut queue, &mut state, STOP_CHECK)?;
         if state.is_revoked() {
             return Err(BridgeError::Revoked);

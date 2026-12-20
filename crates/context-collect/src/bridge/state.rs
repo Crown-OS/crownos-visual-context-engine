@@ -36,6 +36,7 @@ pub(super) struct BridgeState {
     pub(super) link: CompositorLink,
     pub(super) initial_done: bool,
     pub(super) invalidated: bool,
+    publishing: bool,
     closed: bool,
     pub(super) revoked: bool,
 }
@@ -61,12 +62,36 @@ impl BridgeState {
         Ok(Self {
             manager,
             outlet,
+            publishing: !link.single_use(),
             link,
             initial_done: false,
             invalidated: false,
             closed: false,
             revoked: false,
         })
+    }
+
+    pub(super) fn needs_snapshot(&self) -> bool {
+        !self.publishing && self.link.collecting() && self.link.is_observing()
+    }
+
+    pub(super) fn begin_collection(&mut self) {
+        if !self.needs_snapshot() || self.revoked {
+            return;
+        }
+        self.publishing = true;
+        let link = self.link.clone();
+        link.with_windows(|table| {
+            for record in table.iter() {
+                self.emit(ObservationKind::WindowOpened(record.clone()));
+                if self.closed {
+                    return;
+                }
+            }
+            self.emit(ObservationKind::Focus(
+                table.focus().map(|record| record.ident.clone()),
+            ));
+        });
     }
 
     pub(super) fn emit(&mut self, kind: ObservationKind) {
@@ -81,7 +106,7 @@ impl BridgeState {
             );
             return;
         };
-        if !self.link.collecting() {
+        if !self.publishing {
             return;
         }
         let observation = Observation::new(Timestamp::now(), kind);
