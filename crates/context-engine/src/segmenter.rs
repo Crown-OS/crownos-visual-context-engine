@@ -80,6 +80,10 @@ impl Default for Segmenter {
 }
 
 impl Segmenter {
+    pub(crate) const fn next_id(&self) -> u64 {
+        self.next_id
+    }
+
     pub const fn new(config: SegmenterConfig) -> Self {
         Self {
             config,

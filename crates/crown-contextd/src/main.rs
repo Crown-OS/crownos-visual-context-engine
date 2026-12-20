@@ -280,19 +280,26 @@ async fn main() -> Result<()> {
                     park_or_refuse(server, &mut parked.borrow_mut(), key, peer, message, &questions);
                     return Ok(true);
                 }
-                context_protocol::context::dispatch_with_peer(&mut *handler.borrow_mut(), server, peer, message).map(|()| true)
+                let mut api = handler.borrow_mut();
+                let result = context_protocol::context::dispatch_with_peer(&mut *api, server, peer, message);
+                api.invalidate_clients(server);
+                result.map(|()| true)
             },
             |cx| outbox.poll_recv(cx),
             |server, outgoing| match outgoing {
-                pipeline::Outgoing::Answered { key, answer } => answer_parked(
-                    server,
-                    &grants,
-                    &mut handler.borrow_mut(),
-                    &mut parked.borrow_mut(),
-                    &key,
-                    answer,
-                ),
-                other => api::send_event(server, &grants, other),
+                pipeline::Outgoing::Answered { key, answer } => {
+                    answer_parked(
+                        server,
+                        &grants,
+                        &mut handler.borrow_mut(),
+                        &mut parked.borrow_mut(),
+                        &key,
+                        answer,
+                    );
+                    handler.borrow_mut().invalidate_clients(server);
+                },
+                other if other.current(&shared) => api::send_event(server, &grants, other),
+                _ => {},
             },
         ) => served.context("the Context API stopped")?,
         _ = tokio::signal::ctrl_c() => tracing::info!("stopping"),

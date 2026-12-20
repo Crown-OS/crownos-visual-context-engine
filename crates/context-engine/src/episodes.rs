@@ -31,6 +31,10 @@ impl Default for EpisodeBuilder {
 }
 
 impl EpisodeBuilder {
+    pub(crate) const fn next_id(&self) -> u64 {
+        self.next_id
+    }
+
     pub const fn with_next_id(mut self, next: u64) -> Self {
         self.next_id = next;
         self

@@ -64,6 +64,7 @@ pub(crate) struct Storage {
 }
 
 pub(crate) struct Api {
+    invalidate_except: Option<crownos_ipc::PeerId>,
     shared: Arc<Mutex<Shared>>,
     storage: Option<Storage>,
     bridge: Option<BridgeHandle>,
@@ -84,6 +85,7 @@ impl Api {
         demand: Option<crate::on_demand::Reader>,
     ) -> Self {
         Self {
+            invalidate_except: None,
             shared,
             storage,
             bridge,
@@ -91,6 +93,12 @@ impl Api {
             inlet,
             browser,
             demand,
+        }
+    }
+
+    pub(crate) fn invalidate_clients(&mut self, server: &mut Server) {
+        if let Some(peer) = self.invalidate_except.take() {
+            server.drop_peers_where(|caller| caller.peer != peer);
         }
     }
 
@@ -153,14 +161,14 @@ fn store_error(error: &context_store::StoreError) -> RemoteError {
 /// peers whose grant is gone.
 pub(crate) fn send_event(server: &mut Server, grants: &Grants, outgoing: Outgoing) {
     let sent = match outgoing {
-        Outgoing::Context(context) => {
+        Outgoing::Context(_, context) => {
             grants.keep_keys_of(&server.peer_ids());
             send_context(server, grants, &context)
         }
-        Outgoing::Segment(segment) => server.emit_where(&SegmentClosed { segment }, |caller| {
+        Outgoing::Segment(_, segment) => server.emit_where(&SegmentClosed { segment }, |caller| {
             grants.of(caller).scopes.contains(Scope::Text)
         }),
-        Outgoing::Action(action) => server.emit_where(&ActionRecorded { action }, |caller| {
+        Outgoing::Action(_, action) => server.emit_where(&ActionRecorded { action }, |caller| {
             grants.of(caller).scopes.contains(Scope::Metadata)
         }),
         Outgoing::Answered { .. } => Ok(()),
@@ -517,16 +525,17 @@ impl PeerHandler for Api {
     ) -> Result<ForgetReport, RemoteError> {
         let scopes = self.authorize(caller, "forget", Some(Scope::MemoryDelete))?;
         let range = resolve(request.time)?;
+        let mut live = self.shared()?;
         let outcome = self
             .storage()?
             .writes
-            .forget(range, request.app_key.clone())
+            .forget(range, request.app_key)
             .map_err(|error| store_error(&error))?;
-        self.audit(
-            &scopes.actor(),
-            "forget",
-            format!("{range:?} {:?}: {outcome:?}", request.app_key),
-        );
+        live.discard_history();
+        drop(live);
+        self.browser.clear();
+        self.invalidate_except = Some(caller.peer);
+        self.audit(&scopes.actor(), "forget", format!("{outcome:?}"));
         Ok(ForgetReport {
             events: outcome.events,
             segments: outcome.segments,

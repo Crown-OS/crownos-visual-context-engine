@@ -78,6 +78,20 @@ impl Engine {
         self
     }
 
+    /// Forget all per-document state. Keep the lock state and never reuse an issued id.
+    pub fn discard_history(&mut self) {
+        let mut reset = Self::new(self.home.take())
+            .with_next_ids(self.segmenter.next_id(), self.episodes.next_id());
+        reset.session = self.session;
+        reset.observing = self.observing;
+        reset.apps = std::mem::take(&mut self.apps);
+        reset.windows = std::mem::take(&mut self.windows);
+        for window in reset.windows.values_mut() {
+            window.title.clear();
+        }
+        *self = reset;
+    }
+
     pub fn restore_working_memory(&mut self, memory: WorkingMemory) {
         self.working = memory;
     }

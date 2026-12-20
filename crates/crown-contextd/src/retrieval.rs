@@ -40,7 +40,7 @@ pub(crate) struct RelatedCache {
 #[derive(Debug)]
 pub(crate) enum RetrievalJob {
     Embed(SegmentId),
-    Relate(Box<Segment>),
+    Relate(Box<Segment>, u64),
 }
 
 /// The sending side, which the pipeline holds.
@@ -54,10 +54,10 @@ impl RetrievalHandle {
         let _ = self.jobs.try_send(RetrievalJob::Embed(segment));
     }
 
-    pub(crate) fn relate(&self, segment: &Segment) {
+    pub(crate) fn relate(&self, segment: &Segment, generation: u64) {
         let _ = self
             .jobs
-            .try_send(RetrievalJob::Relate(Box::new(segment.clone())));
+            .try_send(RetrievalJob::Relate(Box::new(segment.clone()), generation));
     }
 }
 
@@ -122,6 +122,7 @@ fn run(
         }
     };
     let space = inferd.and_then(|inferd| inferd.embed_space().map(|space| space.to_string()));
+    let mut revision = store.deletion_revision().ok();
     let mut index = BitIndex::default();
     if let Some(space) = &space {
         match store.vector_bits(space) {
@@ -141,11 +142,31 @@ fn run(
         writes,
     };
     while !stop.load(Ordering::Relaxed) {
+        let next = worker.store.deletion_revision().ok();
+        if revision != next {
+            worker.index = BitIndex::default();
+            revision = next;
+            if let Some(space) = &worker.space
+                && let Ok(rows) = worker.store.vector_bits(space)
+            {
+                for (id, bits) in rows {
+                    worker.index.insert(id, BitCode::from_bytes(&bits));
+                }
+            }
+        }
         match queue.recv_timeout(STOP_POLL) {
             Ok(RetrievalJob::Embed(segment)) => worker.embed(segment),
-            Ok(RetrievalJob::Relate(segment)) => {
+            Ok(RetrievalJob::Relate(segment, generation)) => {
+                if !shared
+                    .lock()
+                    .is_ok_and(|live| live.generation == generation)
+                {
+                    continue;
+                }
                 let memories = worker.related(&segment);
-                if let Ok(mut shared) = shared.lock() {
+                if let Ok(mut shared) = shared.lock()
+                    && shared.generation == generation
+                {
                     shared.related = RelatedCache {
                         doc_key: segment.doc_key.to_string(),
                         memories,

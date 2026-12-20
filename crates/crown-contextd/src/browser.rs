@@ -40,6 +40,10 @@ impl BrowserReports {
         }
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.last_url = None;
+    }
+
     pub(crate) fn take(
         &mut self,
         shared: &mut Shared,

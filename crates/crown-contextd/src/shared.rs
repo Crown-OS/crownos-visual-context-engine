@@ -9,6 +9,8 @@ use crate::retrieval::RelatedCache;
 
 #[derive(Debug)]
 pub(crate) struct Shared {
+    pub(crate) generation: u64,
+    pub(crate) discard_through: Option<context_core::Timestamp>,
     pub(crate) engine: Engine,
     pub(crate) enabled: bool,
     pub(crate) paused: bool,
@@ -30,6 +32,8 @@ impl Shared {
 
     pub(crate) fn resumed(engine: Engine, next_actions: NextActions, enabled: bool) -> Self {
         Self {
+            generation: 0,
+            discard_through: None,
             engine,
             enabled,
             paused: false,
@@ -41,6 +45,14 @@ impl Shared {
             next_actions,
             related: RelatedCache::default(),
         }
+    }
+
+    pub(crate) fn discard_history(&mut self) {
+        self.generation += 1;
+        self.discard_through = Some(context_core::Timestamp::now());
+        self.engine.discard_history();
+        self.next_actions = NextActions::default();
+        self.related = RelatedCache::default();
     }
 
     pub(crate) const fn capture_state(&self) -> CaptureState {

@@ -43,9 +43,9 @@ const STOP_WAIT: Duration = Duration::from_secs(5);
 /// What the API pushes to subscribers.
 #[derive(Debug)]
 pub(crate) enum Outgoing {
-    Context(CurrentContext),
-    Segment(SegmentView),
-    Action(String),
+    Context(u64, CurrentContext),
+    Segment(u64, SegmentView),
+    Action(u64, String),
     /// `context_access.ron` changed: callers whose grant is gone are dropped.
     GrantsChanged,
     /// The user answered the first-use question for `key`, or nobody did.
@@ -53,6 +53,17 @@ pub(crate) enum Outgoing {
         key: crownos_config::schema::AppKey,
         answer: Option<crate::access::AccessAnswer>,
     },
+}
+
+impl Outgoing {
+    pub(crate) fn current(&self, shared: &Mutex<Shared>) -> bool {
+        match self {
+            Self::Context(version, _) | Self::Action(version, _) | Self::Segment(version, _) => {
+                shared.lock().is_ok_and(|live| live.generation == *version)
+            }
+            _ => true,
+        }
+    }
 }
 
 pub(crate) struct Pipeline {
@@ -123,6 +134,7 @@ pub(crate) fn spawn(
                     apps: AppResolver::default(),
                     last_context: None,
                     pending_context: None,
+                    generation: 0,
                     last_snapshot: Instant::now(),
                     capturing,
                     scheduler: CaptureScheduler::default(),
@@ -154,6 +166,7 @@ struct Worker {
     apps: AppResolver,
     last_context: Option<Instant>,
     pending_context: Option<CurrentContext>,
+    generation: u64,
     last_snapshot: Instant,
     capturing: Option<Capturing>,
     scheduler: CaptureScheduler,
@@ -192,6 +205,23 @@ impl Worker {
         self.snapshot();
     }
 
+    fn synchronize(&mut self, shared: &Shared) {
+        if self.generation == shared.generation {
+            return;
+        }
+        self.generation = shared.generation;
+        self.scheduler.clear();
+        self.capture_output.clear();
+        self.pending_context = None;
+        self.follow_ups.clear();
+        self.key_names = KeyNames::default();
+        self.actions_since_snapshot = 0;
+        if let Some(capture) = &self.capturing {
+            capture.service.end_session();
+            for _ in capture.missed_readings.try_iter() {}
+        }
+    }
+
     fn observe(&mut self, observation: Observation) {
         let observation = self.without_vault_values(without_secrets_in_title(observation));
         let secret_window = window_with_secret(&observation).cloned();
@@ -199,7 +229,21 @@ impl Worker {
         let Ok(mut shared) = shared.lock() else {
             return;
         };
+        self.synchronize(&shared);
         shared.observations_seen += 1;
+        if shared
+            .discard_through
+            .is_some_and(|cutoff| observation.t <= cutoff)
+            && !matches!(
+                observation.kind,
+                ObservationKind::Paused { .. }
+                    | ObservationKind::Session(_)
+                    | ObservationKind::WindowClosed(_)
+            )
+        {
+            shared.observations_dropped += 1;
+            return;
+        }
         let observation = match secret_window {
             None => observation,
             Some(window) => {
@@ -395,7 +439,7 @@ impl Worker {
         match event {
             EngineEvent::Segment(SegmentEvent::Opened(segment)) => {
                 if let Some(retrieval) = &self.retrieval {
-                    retrieval.relate(&segment);
+                    retrieval.relate(&segment, self.generation);
                 }
                 let _ = self.writes.send(Write::Segment(Box::new(segment)));
             }
@@ -409,7 +453,7 @@ impl Worker {
                     retrieval.embed(segment.id);
                 }
                 let _ = self.writes.send(Write::Learn(Box::new(segment)));
-                let _ = self.events.send(Outgoing::Segment(view));
+                let _ = self.events.send(Outgoing::Segment(self.generation, view));
             }
             EngineEvent::Segment(SegmentEvent::Transition { .. }) => {}
             EngineEvent::Episode(
@@ -441,9 +485,10 @@ impl Worker {
                     app_key,
                 });
                 shared.next_actions.learn(&action, project.as_deref());
-                let _ = self
-                    .events
-                    .send(Outgoing::Action(action.action().to_string()));
+                let _ = self.events.send(Outgoing::Action(
+                    self.generation,
+                    action.action().to_string(),
+                ));
                 self.actions_since_snapshot += 1;
             }
         }
@@ -571,6 +616,7 @@ impl Worker {
         let Ok(mut shared) = shared.lock() else {
             return;
         };
+        self.synchronize(&shared);
         if shared.engine.is_observing() {
             for event in shared.engine.tick(now) {
                 self.handle(&mut shared, event);
@@ -586,7 +632,9 @@ impl Worker {
         if (due || force)
             && let Some(context) = self.pending_context.take()
         {
-            let _ = self.events.send(Outgoing::Context(context));
+            let _ = self
+                .events
+                .send(Outgoing::Context(self.generation, context));
             self.last_context = Some(Instant::now());
         }
     }
@@ -799,6 +847,7 @@ mod tests {
             apps: AppResolver::default(),
             last_context: None,
             pending_context: None,
+            generation: 0,
             last_snapshot: Instant::now(),
             capturing: None,
             scheduler: CaptureScheduler::default(),
@@ -812,6 +861,43 @@ mod tests {
             actions_since_snapshot: 0,
             last_predictor_snapshot: Instant::now(),
         }
+    }
+
+    #[test]
+    fn a_queued_observation_and_event_cannot_cross_a_delete() -> anyhow::Result<()> {
+        let dir = std::env::temp_dir().join(format!("context-generation-{}", std::process::id()));
+        let writer = Writer::spawn(Store::open_dir(&dir)?)?;
+        let shared = Arc::new(Mutex::new(Shared::new(true)));
+        let mut worker = worker_with(&shared, &writer);
+        let event = Outgoing::Action(0, "test".into());
+        assert!(event.current(&shared));
+        let stale = Observation::new(
+            Timestamp::now(),
+            ObservationKind::WindowOpened(WindowRecord {
+                ident: WindowIdent("previous".into()),
+                title: "private".into(),
+                ..WindowRecord::default()
+            }),
+        );
+        if let Ok(mut state) = shared.lock() {
+            state.related.doc_key = "old".into();
+            state.discard_history();
+        }
+        assert!(!event.current(&shared));
+        worker.observe(stale);
+        let live = shared.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
+        assert!(live.related.doc_key.is_empty());
+        assert_eq!(live.observations_dropped, 1);
+        assert!(
+            live.engine
+                .window(&WindowIdent("previous".into()))
+                .is_none()
+        );
+        drop(live);
+        drop(worker);
+        drop(writer);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]

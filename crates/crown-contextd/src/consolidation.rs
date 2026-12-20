@@ -81,6 +81,7 @@ pub(crate) fn consolidate(
     shared: &Mutex<Shared>,
     writes: &WriteHandle,
 ) -> Result<usize, StoreError> {
+    let revision = store.deletion_revision()?;
     let now = Timestamp::now();
     let history = TimeRange::new(Timestamp(now.0.saturating_sub(HISTORY.0)), now);
     let sequences = sequences(&store.actions_between(history)?);
@@ -89,13 +90,16 @@ pub(crate) fn consolidate(
         ..MiningConfig::default()
     };
     let procedures = mine_procedures(&sequences, &config);
-    writes.send(Write::Procedures(
-        procedures
-            .iter()
-            .map(|procedure| row(procedure, now))
-            .collect(),
-    ))?;
     if let Ok(mut shared) = shared.lock() {
+        if revision != store.deletion_revision()? {
+            return Ok(0);
+        }
+        writes.send(Write::Procedures(
+            procedures
+                .iter()
+                .map(|procedure| row(procedure, now))
+                .collect(),
+        ))?;
         let predictor = shared.next_actions.predictor_mut();
         predictor.set_procedures(&procedures);
         predictor.recalibrate();

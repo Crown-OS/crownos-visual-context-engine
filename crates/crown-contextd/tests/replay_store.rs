@@ -72,10 +72,18 @@ fn replayed_text_and_frames_reach_the_store() -> anyhow::Result<()> {
     for directory in [&config, &state, &sockets] {
         std::fs::create_dir_all(directory)?;
     }
+    let program = std::env::current_exe()?;
+    std::fs::write(
+        config.join("context_access.ron"),
+        format!(
+            "(host_default: Deny, migrated_agents: true, grants: {{\"exe:{}\": (scopes: [Metadata,Text,MemoryDelete], expires: Never)}})",
+            program.display()
+        ),
+    )?;
     let trace = scratch.join("trace.json");
     std::fs::write(&trace, trace_with_text().to_json()?)?;
 
-    let _daemon = KilledOnDrop(
+    let daemon = KilledOnDrop(
         Command::new(env!("CARGO_BIN_EXE_crown-contextd"))
             .arg("--replay")
             .arg(&trace)
@@ -96,10 +104,56 @@ fn replayed_text_and_frames_reach_the_store() -> anyhow::Result<()> {
     while started.elapsed() < STARTUP {
         let stored = |table| row_count(&state, table).is_ok_and(|count| count > 0);
         if stored("text_lines") && stored("frames") {
-            let _ = std::fs::remove_dir_all(&scratch);
+            verify_deletion(&sockets, &state)?;
+            drop(daemon);
+            std::fs::remove_dir_all(&scratch)?;
             return Ok(());
         }
         sleep(Duration::from_millis(200));
     }
     bail!("no replayed text or capture record reached the store")
+}
+
+fn verify_deletion(sockets: &std::path::Path, state: &std::path::Path) -> anyhow::Result<()> {
+    use context_protocol::{
+        ForgetRequest, TimeRange, TimeSelector, Timestamp,
+        context::{Client, current_context, forget},
+    };
+    let mut owner = Client::connect_in(sockets)?;
+    let mut observer = Client::connect_in(sockets)?;
+    let timeout = Some(Duration::from_secs(5));
+    observer.call_blocking::<current_context>(&current_context {}, Vec::new(), timeout)?;
+    let start = Instant::now();
+    let report = owner.call_blocking::<forget>(
+        &forget {
+            request: ForgetRequest {
+                time: TimeSelector::Between(TimeRange::new(Timestamp(0), Timestamp(i64::MAX))),
+                app_key: None,
+                cascade: true,
+            },
+        },
+        Vec::new(),
+        timeout,
+    )?;
+    eprintln!(
+        "live deletion {:?} segments {}",
+        start.elapsed(),
+        report.segments
+    );
+    assert!(report.segments > 0);
+    assert!(
+        observer
+            .call_blocking::<current_context>(&current_context {}, Vec::new(), timeout)
+            .is_err()
+    );
+    let context =
+        owner.call_blocking::<current_context>(&current_context {}, Vec::new(), timeout)?;
+    assert!(context.recent_documents.is_empty());
+    assert!(context.focus.is_none());
+    let reader = Store::open_dir(state)?;
+    assert_eq!(reader.count("text_lines")?, 0);
+    assert_eq!(reader.count("frames")?, 0);
+    assert!(reader.search_text("Replayed", 10)?.is_empty());
+    assert!(reader.load_working_memory()?.is_none());
+    Ok(())
 }
