@@ -224,3 +224,100 @@ fn forgetting_an_unknown_app_removes_nothing() {
     assert_eq!(reader.count("text_lines").unwrap(), 2);
     assert_eq!(reader.count("events").unwrap(), 1);
 }
+
+#[test]
+fn failed_delete_restores_text_and_search_index() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = scratch("rollback");
+    let store = Store::open_dir(&dir)?;
+    let synchronous: i64 = store
+        .connection()
+        .query_row("PRAGMA synchronous", [], |row| row.get(0))?;
+    assert_eq!(synchronous, 2);
+    store.connection().execute_batch("CREATE TRIGGER fail_delete BEFORE DELETE ON segments BEGIN SELECT RAISE(ABORT,'injected'); END;")?;
+    let writer = Writer::spawn(store)?;
+    seed(&writer);
+    let range = TimeRange::new(Timestamp::from_secs(0), Timestamp::from_secs(750));
+    let result = writer.handle().forget(range, None);
+    assert!(
+        matches!(result, Err(context_store::StoreError::Forget(reason)) if reason.contains("injected"))
+    );
+    drop(writer);
+    let reader = Store::open_dir(&dir)?;
+    assert_eq!(reader.count("segments")?, 2);
+    assert_eq!(reader.count("text_lines")?, 2);
+    assert!(!reader.search_text("damage", 10)?.is_empty());
+    reader.integrity_check()?;
+    Ok(())
+}
+
+#[test]
+fn missing_key_never_creates_a_replacement() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = scratch("missing");
+    drop(Store::open_dir(&dir)?);
+    let key = dir.join(context_store::KEY_FILE);
+    std::fs::remove_file(&key)?;
+    let db = dir.join(context_store::DATABASE_FILE);
+    let before = std::fs::read(&db)?;
+    assert!(matches!(
+        Store::open_dir(&dir),
+        Err(context_store::StoreError::Key(
+            context_store::KeyError::Missing
+        ))
+    ));
+    assert!(!key.exists());
+    assert!(Store::open(&db, "").is_err());
+    assert_eq!(before, std::fs::read(db)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "isolated encrypted deletion benchmark"]
+fn delete_batches() -> Result<(), Box<dyn std::error::Error>> {
+    for rows in [0, 1, 999, 1000, 10000, 100000] {
+        let dir = scratch(&format!("delete-{rows}"));
+        let store = Store::open_dir(&dir)?;
+        store.connection().execute("WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i < ?1)
+            INSERT INTO events(kind,t_start,t_end,payload) SELECT 'test',1,2,'{}' FROM ids WHERE i <= ?1",[i64::try_from(rows)?])?;
+        let writer = Writer::spawn(store)?;
+        let range = TimeRange::new(Timestamp(0), Timestamp(3));
+        let start = std::time::Instant::now();
+        let removed = writer.handle().forget(range, None)?;
+        eprintln!("{rows} events in {:?}", start.elapsed());
+        assert_eq!(removed.events, rows);
+        assert_eq!(writer.handle().forget(range, None)?.events, 0);
+        drop(writer);
+        let reopened = Store::open_dir(&dir)?;
+        reopened.integrity_check()?;
+        assert_eq!(reopened.count("events")?, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn process_death_before_commit_preserves_previous_batch() -> Result<(), Box<dyn std::error::Error>>
+{
+    const CHILD_DIR: &str = "CONTEXT_STORE_CRASH_TEST_CHILD";
+    if let Some(dir) = std::env::var_os(CHILD_DIR) {
+        let store = Store::open_dir(std::path::Path::new(&dir))?;
+        store
+            .connection()
+            .execute_batch("BEGIN IMMEDIATE; DELETE FROM events;")?;
+        std::process::exit(71);
+    }
+    let dir = scratch("process-death");
+    let writer = Writer::spawn(Store::open_dir(&dir)?)?;
+    seed(&writer);
+    drop(writer);
+    let status = std::process::Command::new(std::env::current_exe()?)
+        .env(CHILD_DIR, &dir)
+        .args([
+            "--exact",
+            "process_death_before_commit_preserves_previous_batch",
+        ])
+        .status()?;
+    assert_eq!(status.code(), Some(71));
+    let reader = Store::open_dir(&dir)?;
+    reader.integrity_check()?;
+    assert_eq!(reader.count("events")?, 1);
+    Ok(())
+}

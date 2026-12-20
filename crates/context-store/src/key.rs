@@ -17,6 +17,10 @@ pub enum KeyError {
     },
     #[error("key file {0} is not {KEY_LEN} bytes of hex")]
     Corrupt(PathBuf),
+    #[error("database exists without its key")]
+    Missing,
+    #[error("invalid database key")]
+    Invalid,
     #[error("no randomness for a new key: {0}")]
     Random(#[from] getrandom::Error),
     #[error("key file {0} is readable by others")]
@@ -48,6 +52,14 @@ pub fn load_or_create_key(state_dir: &Path) -> Result<String, KeyError> {
             valid.then(|| hex.to_owned()).ok_or(KeyError::Corrupt(path))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let database = state_dir.join(format!("{}{suffix}", crate::DATABASE_FILE));
+                match fs::symlink_metadata(&database) {
+                    Ok(_) => return Err(KeyError::Missing),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(io(error)),
+                }
+            }
             let mut bytes = [0u8; KEY_LEN];
             getrandom::fill(&mut bytes)?;
             let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -59,6 +71,10 @@ pub fn load_or_create_key(state_dir: &Path) -> Result<String, KeyError> {
                 .map_err(io)?;
             file.write_all(hex.as_bytes()).map_err(io)?;
             file.write_all(b"\n").map_err(io)?;
+            file.sync_all().map_err(io)?;
+            fs::File::open(state_dir)
+                .and_then(|dir| dir.sync_all())
+                .map_err(io)?;
             Ok(hex)
         }
         Err(source) => Err(io(source)),

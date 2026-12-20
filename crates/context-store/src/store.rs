@@ -19,6 +19,8 @@ pub enum StoreError {
     Encode(#[from] serde_json::Error),
     #[error("the writer thread is gone")]
     WriterGone,
+    #[error("write batch failed: {0}")]
+    Batch(String),
     #[error("forget failed: {0}")]
     Forget(String),
 }
@@ -48,6 +50,9 @@ impl Store {
     ///
     /// Fails when the key is wrong for an existing database.
     pub fn open(path: &Path, key: &str) -> Result<Self, StoreError> {
+        if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(KeyError::Invalid.into());
+        }
         let connection = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
@@ -55,7 +60,7 @@ impl Store {
         apply_key(&connection, key)?;
         connection.execute_batch(
             "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
+             PRAGMA synchronous = FULL;
              PRAGMA foreign_keys = ON;
              PRAGMA busy_timeout = 5000;",
         )?;
@@ -100,7 +105,12 @@ fn apply_key(connection: &Connection, key: &str) -> Result<(), StoreError> {
     connection.pragma_update(None, "key", format!("\"x'{key}'\""))?;
     connection.pragma_update(None, "cipher_memory_security", "ON")?;
     // Touching the schema is what makes a wrong key fail here rather than at the first query.
-    connection.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
+    match connection.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(())) {
+        Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::NotADatabase) => {
+            return Err(KeyError::Invalid.into());
+        }
+        result => result?,
+    }
     Ok(())
 }
 

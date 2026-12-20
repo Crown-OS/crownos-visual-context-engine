@@ -92,7 +92,7 @@ pub enum Write {
         t: Timestamp,
     },
     /// Commits what is queued and answers once it is durable.
-    Flush(mpsc::Sender<()>),
+    Flush(mpsc::Sender<Result<(), String>>),
 }
 
 #[derive(Debug, Clone)]
@@ -116,7 +116,9 @@ impl WriteHandle {
     pub fn flush(&self) -> Result<(), StoreError> {
         let (reply, done) = mpsc::channel();
         self.send(Write::Flush(reply))?;
-        done.recv().map_err(|_| StoreError::WriterGone)
+        done.recv()
+            .map_err(|_| StoreError::WriterGone)?
+            .map_err(StoreError::Batch)
     }
 
     /// Stores a note about `project` and waits for its fact id.
@@ -135,7 +137,7 @@ impl WriteHandle {
         answer
             .recv()
             .map_err(|_| StoreError::WriterGone)?
-            .map_err(StoreError::Forget)
+            .map_err(StoreError::Batch)
     }
 
     /// Forgets a range and waits for the counts.
@@ -207,43 +209,53 @@ impl Drop for Writer {
 }
 
 fn run(mut store: Store, receiver: &Receiver<Write>) {
+    let mut pending_failure = None;
     loop {
         let Ok(first) = receiver.recv() else {
             return;
         };
-        let mut batch = vec![first];
+        let mut batch = Vec::new();
         let deadline = Instant::now() + COALESCE;
-        let mut flushes = Vec::new();
-        loop {
+        let mut next = first;
+        let barrier = loop {
             if matches!(
-                batch.last(),
-                Some(Write::Flush(_) | Write::Forget { .. } | Write::Note { .. })
+                next,
+                Write::Flush(_) | Write::Forget { .. } | Write::Note { .. }
             ) {
-                break;
+                break Some(next);
+            }
+            batch.push(next);
+            if batch.len() == QUEUE_DEPTH || Instant::now() >= deadline {
+                break None;
             }
             match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(write) => batch.push(write),
-                Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(write) => next = write,
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break None,
+            }
+        };
+        let result = apply(&mut store, batch, barrier.as_ref());
+        if let Err(error) = &result {
+            tracing::error!(%error, "a batch of writes was rolled back");
+            match &barrier {
+                Some(Write::Forget { reply, .. }) => {
+                    let _ = reply.send(Err(error.to_string()));
+                }
+                Some(Write::Note { reply, .. }) => {
+                    let _ = reply.send(Err(error.to_string()));
+                }
+                _ => pending_failure = Some(error.to_string()),
             }
         }
-        if let Err(error) = apply(&mut store, batch, &mut flushes) {
-            tracing::error!(%error, "a batch of writes was rolled back");
-        }
-        for flush in flushes {
-            let _ = flush.send(());
+        if let Some(Write::Flush(reply)) = barrier {
+            let _ = reply.send(pending_failure.take().map_or(Ok(()), Err));
         }
     }
 }
 
-fn apply(
-    store: &mut Store,
-    batch: Vec<Write>,
-    flushes: &mut Vec<mpsc::Sender<()>>,
-) -> Result<(), StoreError> {
+fn apply(store: &mut Store, batch: Vec<Write>, barrier: Option<&Write>) -> Result<(), StoreError> {
     let connection = store.connection_mut();
     let transaction = connection.transaction()?;
-    let mut forgets = Vec::new();
-    let mut notes = Vec::new();
+
     for write in batch {
         match write {
             Write::App {
@@ -277,14 +289,6 @@ fn apply(
                 detail,
                 t,
             } => queries::audit(&transaction, &actor, &action, &detail, t)?,
-            Write::Forget {
-                range,
-                app_key,
-                reply,
-            } => {
-                let outcome = queries::forget(&transaction, range, app_key.as_deref());
-                forgets.push((reply, outcome));
-            }
             Write::Learn(segment) => {
                 memory::semantic::learn_from_segment(&transaction, &segment)?;
             }
@@ -303,16 +307,6 @@ fn apply(
                 outcome,
                 t,
             )?,
-            Write::Note {
-                project,
-                text,
-                t,
-                reply,
-            } => {
-                let project = EntityName::new(EntityKind::Project, project);
-                let outcome = memory::semantic::note(&transaction, &project, &text, t);
-                notes.push((reply, outcome));
-            }
             Write::SegmentVector {
                 segment,
                 space,
@@ -325,15 +319,33 @@ fn apply(
             Write::Predictor { snapshot, t } => {
                 memory::predictor::save_predictor(&transaction, &snapshot, t)?;
             }
-            Write::Flush(reply) => flushes.push(reply),
+            Write::Flush(_) | Write::Forget { .. } | Write::Note { .. } => {
+                return Err(StoreError::Batch("misplaced write barrier".into()));
+            }
         }
     }
-    transaction.commit()?;
-    for (reply, outcome) in forgets {
-        let _ = reply.send(outcome.map_err(|error| error.to_string()));
-    }
-    for (reply, outcome) in notes {
-        let _ = reply.send(outcome.map_err(|error| error.to_string()));
+    match barrier {
+        Some(Write::Forget {
+            range,
+            app_key,
+            reply,
+        }) => {
+            let outcome = queries::forget(&transaction, *range, app_key.as_deref())?;
+            transaction.commit()?;
+            let _ = reply.send(Ok(outcome));
+        }
+        Some(Write::Note {
+            project,
+            text,
+            t,
+            reply,
+        }) => {
+            let project = EntityName::new(EntityKind::Project, project.clone());
+            let outcome = memory::semantic::note(&transaction, &project, text, *t)?;
+            transaction.commit()?;
+            let _ = reply.send(Ok(outcome));
+        }
+        _ => transaction.commit()?,
     }
     Ok(())
 }
