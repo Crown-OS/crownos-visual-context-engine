@@ -311,3 +311,102 @@ fn on_demand_never_opens_legacy_history() -> anyhow::Result<()> {
     std::fs::remove_dir_all(scratch)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a built Suja CLI in SUJA_TEST_CLI"]
+fn yesterday_across_processes() -> anyhow::Result<()> {
+    use context_core::{Observation, ObservationKind, Timestamp, WindowIdent};
+    use crownos_ipc::{ServiceBuilder, blocking};
+    use std::os::unix::fs::DirBuilderExt;
+
+    let cli =
+        PathBuf::from(std::env::var_os("SUJA_TEST_CLI").context("missing CLI")?).canonicalize()?;
+    let root = std::env::temp_dir().join(format!("yesterday-{}", std::process::id()));
+    let config = root.join("config");
+    let sockets = root.join("crownos");
+    std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+    std::fs::DirBuilder::new().mode(0o700).create(&config)?;
+    std::fs::DirBuilder::new().mode(0o700).create(&sockets)?;
+    std::fs::write(
+        config.join("context_access.ron"),
+        grants(&cli, "Metadata, Text"),
+    )?;
+    let (mut trace, _) = context_eval::terminal::generate(1, false, false);
+    let yesterday = jiff::Zoned::now()
+        .date()
+        .yesterday()?
+        .at(12, 0, 0, 0)
+        .to_zoned(jiff::tz::TimeZone::try_system()?)?
+        .timestamp()
+        .as_microsecond();
+    let start = trace.observations.first().context("missing scene")?.t.0;
+    for observation in &mut trace.observations {
+        observation.t.0 += yesterday - start;
+        if let ObservationKind::Text { lines, .. } = &mut observation.kind {
+            observation.t.0 += 8_000_000;
+            *lines = vec![
+                "On branch feature/alpha".into(),
+                "echo On branch trap".into(),
+                "On branch main".into(),
+            ];
+        }
+    }
+    trace.observations.push(Observation::new(
+        Timestamp(yesterday + 30_000_000),
+        ObservationKind::WindowClosed(WindowIdent("terminal-1".into())),
+    ));
+    let path = root.join("trace.json");
+    std::fs::write(&path, trace.to_json()?)?;
+    let mut daemon = KilledOnDrop(
+        Command::new(env!("CARGO_BIN_EXE_crown-contextd"))
+            .arg("--replay")
+            .arg(path)
+            .arg("--state-dir")
+            .arg(root.join("state"))
+            .env("XDG_RUNTIME_DIR", &root)
+            .env("CROWN_CONFIG_DIR", &config)
+            .env("DBUS_SESSION_BUS_ADDRESS", NO_SESSION_BUS)
+            .env("WAYLAND_DISPLAY", NO_DISPLAY)
+            .spawn()?,
+    );
+    let ask = || {
+        Command::new(&cli)
+            .args(["branch-history", "foot"])
+            .env("XDG_RUNTIME_DIR", &root)
+            .output()
+    };
+    wait_until("a closed history segment", || {
+        ask().is_ok_and(|result| {
+            String::from_utf8_lossy(&result.stderr).contains("incomplete history")
+        })
+    })?;
+    let mut vault = ServiceBuilder::new("crownos-secrets")
+        .directory(&sockets)
+        .build()?;
+    let server = std::thread::spawn(move || {
+        blocking::serve(&mut vault, |server, peer, message| {
+            server.reply(peer, message.req_id, &[0], Vec::new())?;
+            Ok(false)
+        })
+    });
+    let start = Instant::now();
+    let result = ask()?;
+    eprintln!("CLI with vault {:?}", start.elapsed());
+    let output = String::from_utf8(result.stdout)?;
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(
+        output.contains("feature/alpha")
+            && output.contains("On branch main")
+            && output.contains("[segment 1]")
+            && !output.contains("trap")
+    );
+    server
+        .join()
+        .map_err(|_| anyhow::anyhow!("vault stopped"))??;
+    let denied = ask()?;
+    assert!(!denied.status.success() && denied.stdout.is_empty());
+    daemon.0.kill()?;
+    daemon.0.wait()?;
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

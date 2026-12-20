@@ -7,6 +7,7 @@ mod accessibility_host;
 mod agent_windows;
 mod api;
 mod api_inlet;
+mod branch_guard;
 mod browser;
 mod capture;
 mod capture_output;

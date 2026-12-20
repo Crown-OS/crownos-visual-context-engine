@@ -64,6 +64,7 @@ pub(crate) struct Storage {
 }
 
 pub(crate) struct Api {
+    branch_guard: crate::branch_guard::BranchGuard,
     invalidate_except: Option<crownos_ipc::PeerId>,
     shared: Arc<Mutex<Shared>>,
     storage: Option<Storage>,
@@ -85,6 +86,7 @@ impl Api {
         demand: Option<crate::on_demand::Reader>,
     ) -> Self {
         Self {
+            branch_guard: crate::branch_guard::BranchGuard::new(),
             invalidate_except: None,
             shared,
             storage,
@@ -242,6 +244,7 @@ impl PeerHandler for Api {
             .reader
             .branch_history(&terminal, range)
             .map_err(|error| store_error(&error))?
+            .filter(|rows| self.branch_guard.clear(rows))
             .map(|rows| {
                 rows.into_iter()
                     .map(|row| context_protocol::BranchObservation {
@@ -251,6 +254,9 @@ impl PeerHandler for Api {
                     })
                     .collect()
             });
+        let current = self.grants.of(caller);
+        current.require(Scope::Metadata)?;
+        current.require(Scope::Text)?;
         self.audit(&scopes.actor(), "branch_history", "yesterday".into());
         Ok(result)
     }
