@@ -388,3 +388,52 @@ fn owner_shutdown_commits_even_with_a_live_sender() -> Result<(), Box<dyn std::e
     assert_eq!(store.load_working_memory()?, Some((vec![1], Timestamp(5))));
     Ok(())
 }
+
+#[test]
+fn terminal_history_keeps_conflicts_until_forget() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = scratch("branches");
+    let writer = Writer::spawn(Store::open_dir(&dir)?)?;
+    seed(&writer);
+    let reader = Store::open_dir(&dir)?;
+    reader.connection().execute(
+        "UPDATE apps SET app_id='org.kde.konsole' WHERE app_key='code-oss'",
+        [],
+    )?;
+    let writes = writer.handle();
+    let range = TimeRange::new(Timestamp::from_secs(150), Timestamp::from_secs(200));
+    for (time, text, source) in [
+        (149, "On branch old", TextSource::Accessibility),
+        (150, "On branch main", TextSource::Accessibility),
+        (151, "On branch fake", TextSource::Ocr),
+        (199, "On branch next", TextSource::Accessibility),
+        (200, "On branch future", TextSource::Accessibility),
+    ] {
+        writes.send(Write::TextLines {
+            segment: SegmentId(1),
+            lines: vec![TextLine {
+                source,
+                text: text.into(),
+                t: Timestamp::from_secs(time),
+            }],
+        })?;
+    }
+    writes.flush()?;
+    let start = std::time::Instant::now();
+    for _ in 0..200 {
+        let rows = reader
+            .branch_history("org.kde.konsole", range)?
+            .ok_or("ambiguous")?;
+        assert_eq!(
+            rows.iter().map(|r| r.branch.as_deref()).collect::<Vec<_>>(),
+            [Some("next"), Some("main")]
+        );
+    }
+    eprintln!("200 branch queries {:?}", start.elapsed());
+    assert_eq!(reader.branch_history("kitty", range)?, Some(vec![]));
+    writes.forget(range, None)?;
+    assert_eq!(
+        reader.branch_history("org.kde.konsole", range)?,
+        Some(vec![])
+    );
+    Ok(())
+}

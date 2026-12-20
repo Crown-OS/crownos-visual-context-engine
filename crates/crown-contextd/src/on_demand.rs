@@ -108,6 +108,19 @@ impl Reader {
     }
 }
 
+pub(crate) fn terminal(app_id: &str) -> bool {
+    matches!(
+        app_id.to_ascii_lowercase().as_str(),
+        "kitty"
+            | "alacritty"
+            | "foot"
+            | "org.kde.konsole"
+            | "com.mitchellh.ghostty"
+            | "org.gnome.terminal"
+            | "org.wezfurlong.wezterm"
+    )
+}
+
 fn read(policy: &Policy, allowed: impl Fn() -> bool) -> Option<(FocusedRead, Vec<String>)> {
     if !allowed() {
         return None;
@@ -116,16 +129,7 @@ fn read(policy: &Policy, allowed: impl Fn() -> bool) -> Option<(FocusedRead, Vec
     let window = snapshot.window();
     if window.is_on_agent_workspace()
         || !policy.judge(window).allows_text()
-        || !matches!(
-            window.app_id.to_ascii_lowercase().as_str(),
-            "kitty"
-                | "alacritty"
-                | "foot"
-                | "org.kde.konsole"
-                | "com.mitchellh.ghostty"
-                | "org.gnome.terminal"
-                | "org.wezfurlong.wezterm"
-        )
+        || !terminal(&window.app_id)
     {
         return None;
     }

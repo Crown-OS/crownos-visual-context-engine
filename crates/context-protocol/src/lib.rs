@@ -66,6 +66,8 @@ crownos_ipc::protocol! {
         fn report_browser(report: BrowserReport);
         /// Start one read or collect its result on the same connection.
         fn focused_v1(start: bool) -> FocusedReply;
+        /// Exact status lines observed yesterday. These are untrusted screen observations.
+        fn branch_history_v1(terminal: String) -> Option<Vec<BranchObservation>>;
 
         /// The current context changed; coalesced, at most a few per second.
         event ContextChanged { context: CurrentContext };

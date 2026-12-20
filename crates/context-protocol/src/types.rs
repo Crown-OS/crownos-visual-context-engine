@@ -347,3 +347,10 @@ mod tests {
         assert_eq!(back, view);
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchObservation {
+    pub segment: SegmentId,
+    pub observed: Timestamp,
+    pub branch: Option<String>,
+}

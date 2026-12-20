@@ -226,6 +226,35 @@ fn send_context(
 }
 
 impl PeerHandler for Api {
+    fn branch_history_v1(
+        &mut self,
+        caller: Caller<'_>,
+        terminal: String,
+    ) -> Result<Option<Vec<context_protocol::BranchObservation>>, RemoteError> {
+        let scopes = self.authorize(caller, "branch_history", Some(Scope::Text))?;
+        scopes.require(Scope::Metadata)?;
+        if terminal.len() > 128 || !crate::on_demand::terminal(&terminal) {
+            return Ok(None);
+        }
+        let range = resolve(context_protocol::TimeSelector::Yesterday)?;
+        let result = self
+            .storage()?
+            .reader
+            .branch_history(&terminal, range)
+            .map_err(|error| store_error(&error))?
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|row| context_protocol::BranchObservation {
+                        segment: row.segment,
+                        observed: row.observed,
+                        branch: row.branch,
+                    })
+                    .collect()
+            });
+        self.audit(&scopes.actor(), "branch_history", "yesterday".into());
+        Ok(result)
+    }
+
     fn focused_v1(
         &mut self,
         caller: Caller<'_>,
