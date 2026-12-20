@@ -35,6 +35,7 @@ pub enum StoreError {
 pub struct Store {
     connection: Connection,
     path: PathBuf,
+    _legacy_lock: Option<std::fs::File>,
 }
 
 impl Store {
@@ -44,11 +45,18 @@ impl Store {
     ///
     /// Fails when the key cannot be read or made, or the database cannot be opened or migrated.
     pub fn open_dir(state_dir: &Path) -> Result<Self, StoreError> {
-        if state_dir.join("private-v1").try_exists().unwrap_or(true) {
+        std::fs::create_dir_all(state_dir).map_err(|_| StoreError::Private)?;
+        let lock = std::fs::File::open(state_dir).map_err(|_| StoreError::Private)?;
+        lock.try_lock_shared().map_err(|_| StoreError::Private)?;
+        if crate::transfer::pending(state_dir)
+            || state_dir.join("private-v1").try_exists().unwrap_or(true)
+        {
             return Err(StoreError::Private);
         }
         let key = load_or_create_key(state_dir)?;
-        Self::open(&state_dir.join(DATABASE_FILE), &key)
+        let mut store = Self::open(&state_dir.join(DATABASE_FILE), &key)?;
+        store._legacy_lock = Some(lock);
+        Ok(store)
     }
 
     /// Opens `path` with `key` (64 hex characters), creating and migrating as needed.
@@ -79,6 +87,7 @@ impl Store {
         Ok(Self {
             connection,
             path: path.to_owned(),
+            _legacy_lock: None,
         })
     }
 
@@ -129,7 +138,7 @@ impl Store {
 }
 
 #[cfg(feature = "sqlcipher")]
-fn apply_key(connection: &Connection, key: &str) -> Result<(), StoreError> {
+pub(crate) fn apply_key(connection: &Connection, key: &str) -> Result<(), StoreError> {
     connection.pragma_update(None, "key", format!("\"x'{key}'\""))?;
     connection.pragma_update(None, "cipher_memory_security", "ON")?;
     // Touching the schema is what makes a wrong key fail here rather than at the first query.
@@ -143,7 +152,7 @@ fn apply_key(connection: &Connection, key: &str) -> Result<(), StoreError> {
 }
 
 #[cfg(not(feature = "sqlcipher"))]
-fn apply_key(_connection: &Connection, _key: &str) -> Result<(), StoreError> {
+pub(crate) fn apply_key(_connection: &Connection, _key: &str) -> Result<(), StoreError> {
     Ok(())
 }
 

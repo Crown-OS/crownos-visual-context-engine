@@ -1,7 +1,5 @@
-//! Everything the engine keeps: one SQLCipher database for events, segments, episodes and the
-//! text seen on screen, with FTS5 over the text, written by one thread in coalesced
-//! transactions and read by anyone with the key. The key lives beside the database, readable by
-//! the owner only, and is the only thing that opens it.
+//! Encrypted history, search and deletion. Legacy stores use a local key file.
+//! Private generations require an explicit passphrase.
 
 mod branches;
 pub use branches::BranchLine;
@@ -12,6 +10,7 @@ mod migrations;
 mod private;
 mod queries;
 mod store;
+mod transfer;
 mod writer;
 
 pub use key::{KEY_FILE, KeyError, load_or_create_key};

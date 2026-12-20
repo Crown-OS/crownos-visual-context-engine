@@ -14,6 +14,7 @@ default = ["sqlcipher"]
 sqlcipher = ["rusqlite/bundled-sqlcipher"]
 
 [dependencies]
+zeroize.workspace = true
 rustix = { workspace = true, features = ["process"] }
 context-core = { workspace = true }
 context-semantic = { workspace = true }

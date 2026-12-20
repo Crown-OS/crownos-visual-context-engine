@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use crate::{DATABASE_FILE, KEY_FILE, Store, StoreError};
 use rusqlite::{Connection, OpenFlags};
 
-const PRIVATE: &str = "private-v1";
+pub(crate) const PRIVATE: &str = "private-v1";
 
 fn location(root: &Path) -> Result<PathBuf, StoreError> {
-    if !Store::is_encrypted() || !root.is_absolute() {
+    if !Store::is_encrypted() || !root.is_absolute() || crate::transfer::pending(root) {
         return Err(StoreError::Private);
     }
     for name in [
@@ -26,7 +26,7 @@ fn location(root: &Path) -> Result<PathBuf, StoreError> {
     Ok(root.join(PRIVATE))
 }
 
-fn check_mode(path: &Path, directory: bool) -> Result<(), StoreError> {
+pub(crate) fn check_mode(path: &Path, directory: bool) -> Result<(), StoreError> {
     let metadata = path.symlink_metadata().map_err(|_| StoreError::Private)?;
     if (directory && !metadata.is_dir())
         || (!directory && (!metadata.is_file() || metadata.nlink() != 1))
@@ -38,7 +38,7 @@ fn check_mode(path: &Path, directory: bool) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn check_secret(secret: &str) -> Result<(), StoreError> {
+pub(crate) fn check_secret(secret: &str) -> Result<(), StoreError> {
     if !(12..=1024).contains(&secret.len())
         || secret.trim().is_empty()
         || secret.chars().any(char::is_control)
