@@ -7,6 +7,7 @@ mod deletion;
 mod key;
 mod memory;
 mod migrations;
+mod private;
 mod queries;
 mod store;
 mod writer;

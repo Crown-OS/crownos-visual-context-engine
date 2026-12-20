@@ -11,6 +11,8 @@ pub const DATABASE_FILE: &str = "context.db";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error("private history is unavailable")]
+    Private,
     #[error("database needs a newer build")]
     NewerSchema,
     #[error(transparent)]
@@ -42,6 +44,9 @@ impl Store {
     ///
     /// Fails when the key cannot be read or made, or the database cannot be opened or migrated.
     pub fn open_dir(state_dir: &Path) -> Result<Self, StoreError> {
+        if state_dir.join("private-v1").try_exists().unwrap_or(true) {
+            return Err(StoreError::Private);
+        }
         let key = load_or_create_key(state_dir)?;
         Self::open(&state_dir.join(DATABASE_FILE), &key)
     }
@@ -60,6 +65,10 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
         )?;
         apply_key(&connection, key)?;
+        Self::configure(connection, path)
+    }
+
+    pub(crate) fn configure(connection: Connection, path: &Path) -> Result<Self, StoreError> {
         connection.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = FULL;
