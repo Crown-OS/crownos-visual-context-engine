@@ -273,7 +273,7 @@ fn missing_key_never_creates_a_replacement() -> Result<(), Box<dyn std::error::E
 #[test]
 #[ignore = "isolated encrypted deletion benchmark"]
 fn delete_batches() -> Result<(), Box<dyn std::error::Error>> {
-    for rows in [0, 1, 999, 1000, 10000, 100000] {
+    for rows in [0, 1, 999, 1000, 10000, 100000, 1_000_000] {
         let dir = scratch(&format!("delete-{rows}"));
         let store = Store::open_dir(&dir)?;
         store.connection().execute("WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i < ?1)
@@ -368,5 +368,23 @@ fn scope_precedes_limit_and_duplicate_lines_share_one_hit() -> Result<(), Box<dy
         reader.search_locators_in("main", 1, range, None)?,
         [SegmentId(2)]
     );
+    Ok(())
+}
+
+#[test]
+fn owner_shutdown_commits_even_with_a_live_sender() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = scratch("shutdown");
+    let writer = Writer::spawn(Store::open_dir(&dir)?)?;
+    let sender = writer.handle();
+    sender.send(Write::WorkingMemory {
+        snapshot: vec![1],
+        t: Timestamp(5),
+    })?;
+    let start = std::time::Instant::now();
+    drop(writer);
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert!(sender.flush().is_err());
+    let store = Store::open_dir(&dir)?;
+    assert_eq!(store.load_working_memory()?, Some((vec![1], Timestamp(5))));
     Ok(())
 }

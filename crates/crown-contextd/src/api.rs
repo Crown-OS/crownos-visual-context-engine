@@ -96,6 +96,23 @@ impl Api {
         }
     }
 
+    pub(crate) fn prune(&mut self, server: &mut Server, days: u32) -> anyhow::Result<()> {
+        let Some(storage) = &self.storage else {
+            return Ok(());
+        };
+        let mut live = self
+            .shared
+            .lock()
+            .map_err(|_| anyhow::anyhow!("history unavailable"))?;
+        if crate::retention::prune(days, Timestamp::now(), &storage.writes)? {
+            live.discard_history();
+            drop(live);
+            self.browser.clear();
+            server.drop_peers_where(|_| true);
+        }
+        Ok(())
+    }
+
     pub(crate) fn invalidate_clients(&mut self, server: &mut Server) {
         if let Some(peer) = self.invalidate_except.take() {
             server.drop_peers_where(|caller| caller.peer != peer);
@@ -171,7 +188,7 @@ pub(crate) fn send_event(server: &mut Server, grants: &Grants, outgoing: Outgoin
         Outgoing::Action(_, action) => server.emit_where(&ActionRecorded { action }, |caller| {
             grants.of(caller).scopes.contains(Scope::Metadata)
         }),
-        Outgoing::Answered { .. } => Ok(()),
+        Outgoing::Prune | Outgoing::Answered { .. } => Ok(()),
         Outgoing::GrantsChanged => {
             grants.keep_keys_of(&server.peer_ids());
             let dropped = server.drop_peers_where(|caller| grants.of(caller).scopes.is_empty());

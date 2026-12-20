@@ -26,7 +26,6 @@ use crate::capture;
 use crate::capture_output::CaptureOutput;
 use crate::key_names::KeyNames;
 use crate::prediction::stored_action;
-use crate::retention::Retention;
 use crate::retrieval::RetrievalHandle;
 use crate::shared::Shared;
 use crate::text_gate::may_read_window;
@@ -43,6 +42,7 @@ const STOP_WAIT: Duration = Duration::from_secs(5);
 /// What the API pushes to subscribers.
 #[derive(Debug)]
 pub(crate) enum Outgoing {
+    Prune,
     Context(u64, CurrentContext),
     Segment(u64, SegmentView),
     Action(u64, String),
@@ -139,7 +139,6 @@ pub(crate) fn spawn(
                     capturing,
                     scheduler: CaptureScheduler::default(),
                     capture_output: CaptureOutput::default(),
-                    retention: Retention::default(),
                     agent_windows: AgentWindows::default(),
                     retrieval,
                     key_names: KeyNames::default(),
@@ -171,7 +170,6 @@ struct Worker {
     capturing: Option<Capturing>,
     scheduler: CaptureScheduler,
     capture_output: CaptureOutput,
-    retention: Retention,
     agent_windows: AgentWindows,
     retrieval: Option<RetrievalHandle>,
     key_names: KeyNames,
@@ -197,8 +195,6 @@ impl Worker {
             }
             self.retry_missed_readings();
             self.capture_when_due();
-            self.retention
-                .prune_when_due(self.policy.retention_days(), &self.writes);
             self.flush_context(false);
         }
         self.flush_context(true);
@@ -852,7 +848,6 @@ mod tests {
             capturing: None,
             scheduler: CaptureScheduler::default(),
             capture_output: CaptureOutput::default(),
-            retention: Retention::default(),
             agent_windows: AgentWindows::default(),
             retrieval: None,
             key_names: KeyNames::default(),

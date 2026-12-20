@@ -97,7 +97,7 @@ pub enum Write {
 
 #[derive(Debug, Clone)]
 pub struct WriteHandle {
-    sender: SyncSender<Write>,
+    sender: SyncSender<Option<Write>>,
 }
 
 impl WriteHandle {
@@ -105,7 +105,9 @@ impl WriteHandle {
     ///
     /// Fails once the writer thread has ended.
     pub fn send(&self, write: Write) -> Result<(), StoreError> {
-        self.sender.send(write).map_err(|_| StoreError::WriterGone)
+        self.sender
+            .send(Some(write))
+            .map_err(|_| StoreError::WriterGone)
     }
 
     /// Waits until everything sent before is committed.
@@ -193,30 +195,26 @@ impl Writer {
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        let _ = self.handle.flush();
-        if let Some(thread) = self.thread.take() {
-            drop(std::mem::replace(
-                &mut self.handle,
-                WriteHandle {
-                    sender: mpsc::sync_channel(1).0,
-                },
-            ));
-            if !context_core::join_within(thread, STOP_WAIT) {
-                tracing::warn!(waited = ?STOP_WAIT, "the store writer thread did not stop; leaving it");
-            }
+        // A cloned handle can outlive its owner. End the stream explicitly.
+        let _ = self.handle.sender.send(None);
+        if let Some(thread) = self.thread.take()
+            && !context_core::join_within(thread, STOP_WAIT)
+        {
+            tracing::warn!(waited = ?STOP_WAIT, "the store writer thread did not stop; leaving it");
         }
     }
 }
 
-fn run(mut store: Store, receiver: &Receiver<Write>) {
+fn run(mut store: Store, receiver: &Receiver<Option<Write>>) {
     let mut pending_failure = None;
     loop {
-        let Ok(first) = receiver.recv() else {
+        let Ok(Some(first)) = receiver.recv() else {
             return;
         };
         let mut batch = Vec::new();
         let deadline = Instant::now() + COALESCE;
         let mut next = first;
+        let mut stopping = false;
         let barrier = loop {
             if matches!(
                 next,
@@ -229,7 +227,11 @@ fn run(mut store: Store, receiver: &Receiver<Write>) {
                 break None;
             }
             match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(write) => next = write,
+                Ok(Some(write)) => next = write,
+                Ok(None) => {
+                    stopping = true;
+                    break None;
+                }
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break None,
             }
         };
@@ -245,6 +247,9 @@ fn run(mut store: Store, receiver: &Receiver<Write>) {
                 }
                 _ => pending_failure = Some(error.to_string()),
             }
+        }
+        if stopping {
+            return;
         }
         if let Some(Write::Flush(reply)) = barrier {
             let _ = reply.send(pending_failure.take().map_or(Ok(()), Err));

@@ -17,6 +17,14 @@ pub(crate) fn fence(
         params![range.start.0, range.end.0, app],
     )?;
     let revision = db.last_insert_rowid();
+    if app.is_none() && range.start.0 == 0 {
+        // An hourly retention fence covers earlier intervals. Keep the newest
+        // revision so readers still detect the change after compaction.
+        db.execute(
+            "DELETE FROM deletions WHERE revision < ?1 AND t_start >= 0 AND t_end <= ?2",
+            params![revision, range.end.0],
+        )?;
+    }
     db.execute("INSERT INTO forgotten_segments(id,revision)
         SELECT id,?4 FROM segments WHERE t_start < ?2 AND (t_end > ?1 OR t_start >= ?1) AND (?3 IS NULL OR app_id=?3)",
         params![range.start.0,range.end.0,app,revision])?;

@@ -161,8 +161,13 @@ async fn main() -> Result<()> {
             let open = || Store::open_dir(&state_dir);
             [open()?, open()?, open()?, open()?]
         };
-        let (engine, actions) = resume::resumed(&reader).context("resuming history")?;
         let writer = Writer::spawn(write_store).context("starting writer")?;
+        retention::prune(
+            section.retention_days,
+            context_core::Timestamp::now(),
+            &writer.handle(),
+        )?;
+        let (engine, actions) = resume::resumed(&reader).context("resuming history")?;
         let storage = api::Storage {
             reader,
             writes: writer.handle(),
@@ -298,6 +303,7 @@ async fn main() -> Result<()> {
     ));
     let parked = RefCell::new(Parked::default());
     let mut outbox = outbox;
+    let mut expiry = (section.enabled && section.retention_days > 0).then(retention::timer);
     tokio::select! {
         served = serve_with_outbox(
             &mut server,
@@ -314,8 +320,19 @@ async fn main() -> Result<()> {
                 api.invalidate_clients(server);
                 result.map(|()| true)
             },
-            |cx| outbox.poll_recv(cx),
+            |cx| {
+                if let Some(timer) = &mut expiry && timer.poll_tick(cx).is_ready() {
+                    return std::task::Poll::Ready(Some(pipeline::Outgoing::Prune));
+                }
+                outbox.poll_recv(cx)
+            },
             |server, outgoing| match outgoing {
+                pipeline::Outgoing::Prune => {
+                    if let Err(error) = handler.borrow_mut().prune(server, section.retention_days) {
+                        tracing::error!(%error, "retention failed, closing history");
+                        std::process::exit(1);
+                    }
+                }
                 pipeline::Outgoing::Answered { key, answer } => {
                     answer_parked(
                         server,

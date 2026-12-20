@@ -580,10 +580,23 @@ pub(crate) fn forget(
         outcome.segments += connection.execute("DELETE FROM segments WHERE id = ?1", [id])? as u64;
     }
     outcome.actions += crate::memory::actions::forget_actions(connection, range, app_id)?;
-    outcome.events += connection.execute(
+    // Both bounds use events_t_start. SQLite can clear entire expired
+    // tables without deleting every index entry individually.
+    let all_expired = app_id.is_none()
+        && connection.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM events WHERE t_start < ?1)
+            AND NOT EXISTS(SELECT 1 FROM events WHERE t_start >= ?2)",
+            params![range.start.0, range.end.0],
+            |row| row.get::<_, bool>(0),
+        )?;
+    outcome.events = if all_expired {
+        connection.execute("DELETE FROM events", [])?
+    } else {
+        connection.execute(
         "DELETE FROM events WHERE t_start < ?2 AND (t_end > ?1 OR t_start >= ?1) AND (?3 IS NULL OR app_id = ?3)",
         params![range.start.0, range.end.0, app_id],
-    )? as u64;
+    )?
+    } as u64;
     outcome.episodes_removed += connection.execute(
         "DELETE FROM episodes WHERE id IN (SELECT id FROM forgotten_episodes WHERE revision=?1)
            AND id NOT IN (SELECT DISTINCT episode_id FROM segments WHERE episode_id IS NOT NULL)
@@ -593,6 +606,9 @@ pub(crate) fn forget(
     )? as u64;
     if !segment_ids.is_empty() {
         crate::deletion::rebuild(connection)?;
+    }
+    if outcome != ForgetOutcome::default() {
+        connection.execute("DELETE FROM working_memory", [])?;
     }
     if outcome.actions > 0 {
         connection.execute_batch(
