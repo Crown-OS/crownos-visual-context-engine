@@ -22,6 +22,7 @@ use crate::browser::BrowserReports;
 use crate::context_pack::Snapshot;
 use crate::pipeline::Outgoing;
 use crate::shared::Shared;
+use crate::util::time_range::resolve;
 
 const MAX_RESULTS: u32 = 200;
 const DESKTOP_CONTEXT: &str = "desktop";
@@ -148,9 +149,6 @@ fn store_error(error: &context_store::StoreError) -> RemoteError {
     RemoteError::new(RemoteError::HANDLER, error.to_string())
 }
 
-/// The local offset is not known to the daemon yet; days begin at UTC midnight.
-const TZ_OFFSET: Micros = Micros::ZERO;
-
 /// Sends an event to the subscribers whose grant allows it, or drops the
 /// peers whose grant is gone.
 pub(crate) fn send_event(server: &mut Server, grants: &Grants, outgoing: Outgoing) {
@@ -251,32 +249,30 @@ impl PeerHandler for Api {
         }
         let started = Instant::now();
         let limit = query.limit.clamp(1, MAX_RESULTS);
-        let range = query
-            .time
-            .map(|time| time.resolve(Timestamp::now(), TZ_OFFSET));
+        if !query.kinds.is_empty() && !query.kinds.contains(&ResultKind::Segment) {
+            return Ok(SearchResults {
+                hits: Vec::new(),
+                took_ms: 0,
+            });
+        }
+        let range = query.time.map(resolve).transpose()?;
         let mut hits = Vec::new();
         let text_hits = self
             .storage()?
             .reader
-            .search_text(&query.text, limit)
+            .search_text_in(&query.text, limit, range, query.app_key.as_deref())
             .map_err(|error| store_error(&error))?;
         let locator_hits = self
             .storage()?
             .reader
-            .search_locators(&query.text, limit)
+            .search_locators_in(&query.text, limit, range, query.app_key.as_deref())
             .map_err(|error| store_error(&error))?;
         let mut seen = std::collections::BTreeSet::new();
         let candidates = text_hits
-            .iter()
-            .map(|hit| {
-                (
-                    hit.segment_id,
-                    Some(hit.snippet.clone()),
-                    1.0 / (1.0 + hit.rank.abs()),
-                )
-            })
-            .chain(locator_hits.iter().map(|id| (*id, None, 0.6)));
-        for (segment_id, snippet, score) in candidates {
+            .into_iter()
+            .map(|hit| (hit.segment_id, Some(hit)))
+            .chain(locator_hits.into_iter().map(|id| (id, None)));
+        for (segment_id, hit) in candidates {
             if !seen.insert(segment_id) {
                 continue;
             }
@@ -298,9 +294,25 @@ impl PeerHandler for Api {
             {
                 continue;
             }
-            let redacted = match query.redaction {
-                context_protocol::Redaction::SummaryOnly => None,
-                _ => snippet,
+            let (source, observed, score, redacted) = match hit {
+                Some(hit) => {
+                    let source = match hit.source.as_str() {
+                        "a11y" => SourceKind::Accessibility,
+                        "ocr" => SourceKind::Ocr,
+                        "crownui" => SourceKind::CrownUi,
+                        "vlm" => SourceKind::Vision,
+                        _ => continue,
+                    };
+                    let snippet = (query.redaction != context_protocol::Redaction::SummaryOnly)
+                        .then_some(hit.snippet);
+                    (
+                        source,
+                        hit.observed,
+                        hit.rank.abs() / (1.0 + hit.rank.abs()),
+                        snippet,
+                    )
+                }
+                None => (SourceKind::Compositor, row.segment.range.start, 0.6, None),
             };
             hits.push(SearchHit {
                 kind: ResultKind::Segment,
@@ -314,9 +326,9 @@ impl PeerHandler for Api {
                 score,
                 confidence: 0.95,
                 provenance: vec![Provenance {
-                    source: SourceKind::Compositor,
+                    source,
                     source_id: format!("segment:{segment_id}"),
-                    t: row.segment.range.start,
+                    t: observed,
                     snippet: None,
                 }],
             });
@@ -337,7 +349,7 @@ impl PeerHandler for Api {
         query: TimelineQuery,
     ) -> Result<Timeline, RemoteError> {
         self.authorize(caller, "timeline", Some(Scope::Text))?;
-        let range = query.time.resolve(Timestamp::now(), TZ_OFFSET);
+        let range = resolve(query.time)?;
         let segments: Vec<SegmentView> = self
             .storage()?
             .reader
@@ -504,7 +516,7 @@ impl PeerHandler for Api {
         request: ForgetRequest,
     ) -> Result<ForgetReport, RemoteError> {
         let scopes = self.authorize(caller, "forget", Some(Scope::MemoryDelete))?;
-        let range = request.time.resolve(Timestamp::now(), TZ_OFFSET);
+        let range = resolve(request.time)?;
         let outcome = self
             .storage()?
             .writes

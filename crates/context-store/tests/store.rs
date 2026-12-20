@@ -321,3 +321,52 @@ fn process_death_before_commit_preserves_previous_batch() -> Result<(), Box<dyn 
     assert_eq!(reader.count("events")?, 1);
     Ok(())
 }
+
+#[test]
+fn scope_precedes_limit_and_duplicate_lines_share_one_hit() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dir = scratch("scoped");
+    let writer = Writer::spawn(Store::open_dir(&dir)?)?;
+    seed(&writer);
+    for (id, t, count) in [(1, 150, 1000), (2, 801, 1)] {
+        writer.handle().send(Write::TextLines {
+            segment: SegmentId(id),
+            lines: (0..count)
+                .map(|index| TextLine {
+                    source: TextSource::Ocr,
+                    text: format!("branch {index} on segment {id}"),
+                    t: Timestamp::from_secs(t),
+                })
+                .collect(),
+        })?;
+    }
+    writer.handle().flush()?;
+    let reader = Store::open_dir(&dir)?;
+    let range = Some(TimeRange::new(
+        Timestamp::from_secs(800),
+        Timestamp::from_secs(802),
+    ));
+    assert_eq!(reader.search_text("branch", 2)?.len(), 2);
+    let mut samples = Vec::new();
+    for _ in 0..100 {
+        let start = std::time::Instant::now();
+        let hits = reader.search_text_in("branch", 1, range, Some("code-oss"))?;
+        samples.push(start.elapsed());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].segment_id, SegmentId(2));
+        assert_eq!(hits[0].observed, Timestamp::from_secs(801));
+        assert_eq!(hits[0].source, "ocr");
+    }
+    samples.sort_unstable();
+    eprintln!("scoped search p50 {:?} p95 {:?}", samples[50], samples[95]);
+    assert!(
+        reader
+            .search_text_in("branch", 1, range, Some("other"))?
+            .is_empty()
+    );
+    assert_eq!(
+        reader.search_locators_in("main", 1, range, None)?,
+        [SegmentId(2)]
+    );
+    Ok(())
+}

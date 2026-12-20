@@ -163,7 +163,22 @@ impl Store {
     ///
     /// Fails on a database error.
     pub fn search_text(&self, query: &str, limit: u32) -> Result<Vec<TextHit>, StoreError> {
-        queries::search_text(&self.connection, query, limit)
+        self.search_text_in(query, limit, None, None)
+    }
+
+    /// Filter by app and time before limiting the ranked results.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn search_text_in(
+        &self,
+        query: &str,
+        limit: u32,
+        range: Option<TimeRange>,
+        app: Option<&str>,
+    ) -> Result<Vec<TextHit>, StoreError> {
+        queries::search_text(&self.connection, query, limit, range, app)
     }
 
     /// Segments whose url, path or title contains `query`.
@@ -172,7 +187,22 @@ impl Store {
     ///
     /// Fails on a database error.
     pub fn search_locators(&self, query: &str, limit: u32) -> Result<Vec<SegmentId>, StoreError> {
-        queries::search_locators(&self.connection, query, limit)
+        self.search_locators_in(query, limit, None, None)
+    }
+
+    /// Filter by app and time before limiting the ranked results.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a database error.
+    pub fn search_locators_in(
+        &self,
+        query: &str,
+        limit: u32,
+        range: Option<TimeRange>,
+        app: Option<&str>,
+    ) -> Result<Vec<SegmentId>, StoreError> {
+        queries::search_locators(&self.connection, query, limit, range, app)
     }
 
     /// Call once at start, before the writer writes a segment.

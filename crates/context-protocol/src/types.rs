@@ -265,23 +265,26 @@ impl TimeSelector {
     /// as UTC midnight shifted by `tz_offset`.
     pub fn resolve(self, now: Timestamp, tz_offset: Micros) -> TimeRange {
         const DAY: i64 = 86_400 * 1_000_000;
-        let local_midnight = |t: Timestamp| {
-            let local = t.0 + tz_offset.0;
-            Timestamp(local - local.rem_euclid(DAY) - tz_offset.0)
+        let elapsed = |count: u32, scale: i64| {
+            TimeRange::new(
+                Timestamp(now.0.saturating_sub(i64::from(count).saturating_mul(scale))),
+                now,
+            )
+        };
+        let midnight = || {
+            Timestamp(now.0.saturating_sub(
+                (now.0.rem_euclid(DAY) + tz_offset.0.rem_euclid(DAY)).rem_euclid(DAY),
+            ))
         };
         match self {
-            Self::Today => TimeRange::new(local_midnight(now), now),
+            Self::Today => TimeRange::new(midnight(), now),
             Self::Yesterday => {
-                let today = local_midnight(now);
-                TimeRange::new(Timestamp(today.0 - DAY), today)
+                let today = midnight();
+                TimeRange::new(Timestamp(today.0.saturating_sub(DAY)), today)
             }
-            Self::LastMinutes(minutes) => {
-                TimeRange::new(Timestamp(now.0 - i64::from(minutes) * 60_000_000), now)
-            }
-            Self::LastHours(hours) => {
-                TimeRange::new(Timestamp(now.0 - i64::from(hours) * 3_600_000_000), now)
-            }
-            Self::LastDays(days) => TimeRange::new(Timestamp(now.0 - i64::from(days) * DAY), now),
+            Self::LastMinutes(minutes) => elapsed(minutes, 60_000_000),
+            Self::LastHours(hours) => elapsed(hours, 3_600_000_000),
+            Self::LastDays(days) => elapsed(days, DAY),
             Self::Between(range) => range,
         }
     }

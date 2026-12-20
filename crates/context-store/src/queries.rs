@@ -34,6 +34,8 @@ pub struct TextLine {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextHit {
+    pub source: String,
+    pub observed: Timestamp,
     pub segment_id: SegmentId,
     pub snippet: String,
     pub rank: f32,
@@ -465,36 +467,73 @@ pub(crate) fn search_text(
     connection: &Connection,
     query: &str,
     limit: u32,
+    range: Option<TimeRange>,
+    app: Option<&str>,
 ) -> Result<Vec<TextHit>, StoreError> {
+    if limit == 0 || query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
     let mut statement = connection.prepare_cached(
-        "SELECT l.segment_id, snippet(text_fts, 0, '«', '»', '…', 12), bm25(text_fts)
+        "SELECT l.segment_id, snippet(text_fts, 0, '«', '»', '…', 12), text_fts.rank, l.source, CASE WHEN l.t_last >= ?4 THEN l.t_first ELSE l.t_last END
          FROM text_fts JOIN text_lines l ON l.id = text_fts.rowid
-         WHERE text_fts MATCH ?1 ORDER BY bm25(text_fts) LIMIT ?2",
+         JOIN segments s ON s.id=l.segment_id JOIN apps a ON a.id=s.app_id
+         WHERE text_fts MATCH ?1 AND (?2 IS NULL OR a.app_key=?2)
+           AND (?3 IS NULL OR (s.t_start < ?4 AND s.t_end > ?3
+             AND ((l.t_first >= ?3 AND l.t_first < ?4) OR (l.t_last >= ?3 AND l.t_last < ?4))))
+         ORDER BY text_fts.rank",
     )?;
-    let rows = statement.query_map(params![fts_query(query), limit], |row| {
-        Ok(TextHit {
-            segment_id: SegmentId(row.get::<_, i64>(0)? as u64),
-            snippet: row.get(1)?,
-            rank: row.get(2)?,
-        })
-    })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut rows = statement.query(params![
+        fts_query(query),
+        app,
+        range.map(|r| r.start.0),
+        range.map(|r| r.end.0)
+    ])?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut hits = Vec::new();
+    while let Some(row) = rows.next()? {
+        let segment_id = SegmentId(row.get::<_, i64>(0)? as u64);
+        if seen.insert(segment_id) {
+            hits.push(TextHit {
+                segment_id,
+                snippet: row.get(1)?,
+                rank: row.get(2)?,
+                source: row.get(3)?,
+                observed: Timestamp(row.get(4)?),
+            });
+            if hits.len() >= limit as usize {
+                break;
+            }
+        }
+    }
+    Ok(hits)
 }
 
 pub(crate) fn search_locators(
     connection: &Connection,
     query: &str,
     limit: u32,
+    range: Option<TimeRange>,
+    app: Option<&str>,
 ) -> Result<Vec<SegmentId>, StoreError> {
     if query.chars().count() < 3 {
         return Ok(Vec::new());
     }
     let mut statement = connection.prepare_cached(
-        "SELECT rowid FROM locator_fts WHERE locator_fts MATCH ?1 ORDER BY bm25(locator_fts) LIMIT ?2",
+        "SELECT s.id FROM locator_fts JOIN segments s ON s.id=locator_fts.rowid JOIN apps a ON a.id=s.app_id
+          WHERE locator_fts MATCH ?1 AND (?3 IS NULL OR a.app_key=?3)
+            AND (?4 IS NULL OR (s.t_start < ?5 AND s.t_end > ?4))
+          ORDER BY locator_fts.rank,s.id LIMIT ?2",
     )?;
-    let rows = statement.query_map(params![fts_query(query), limit], |row| {
-        Ok(SegmentId(row.get::<_, i64>(0)? as u64))
-    })?;
+    let rows = statement.query_map(
+        params![
+            fts_query(query),
+            limit,
+            app,
+            range.map(|r| r.start.0),
+            range.map(|r| r.end.0)
+        ],
+        |row| Ok(SegmentId(row.get::<_, i64>(0)? as u64)),
+    )?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
